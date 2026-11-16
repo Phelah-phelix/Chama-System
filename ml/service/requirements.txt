@@ -1,0 +1,20 @@
+# Pamoja Network — ML service dependencies
+#
+# scikit-learn is PINNED to the exact version the models were trained/pickled
+# with. Loading a pickle with a different sklearn build can raise
+# InconsistentVersionWarning or fail outright, so keep this pin unless you
+# retrain and re-pickle the models.
+scikit-learn==1.5.1
+
+# Serving
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic>=2.7,<3
+
+# Data / model IO
+pandas>=2.0
+numpy>=1.26
+joblib>=1.3
+
+# Loads variables from .env when present (optional but convenient).
+python-dotenv>=1.0

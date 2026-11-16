@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#143a66" />
+    <title>Offline | Pamoja Network</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        min-height: 100vh;
+        margin: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        color: #0f2841;
+        background: #eef4fb;
+        font: 16px/1.6 system-ui, sans-serif;
+      }
+      main { width: min(100%, 440px); text-align: center; }
+      img { width: 76px; height: 76px; margin: 0 auto 24px; border-radius: 18px; }
+      h1 { margin: 0 0 12px; color: #0b2138; font-size: 28px; }
+      p { margin: 0 0 24px; }
+      button {
+        padding: 12px 20px;
+        border: 0;
+        border-radius: 8px;
+        color: white;
+        background: #143a66;
+        font: inherit;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="/icons/icon-192.png" alt="" />
+      <h1>You are offline</h1>
+      <p>Reconnect to the internet to access your Pamoja Network account and group information.</p>
+      <button type="button" onclick="location.reload()">Try again</button>
+    </main>
+  </body>
+</html>
