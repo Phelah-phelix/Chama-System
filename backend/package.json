@@ -1,0 +1,36 @@
+{
+  "name": "pamoja-network-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PAMOJA NETWORK — REST API for chama (savings group) management: auth, contributions, loans (AI-scored), events, announcements, fines, emergencies, dashboards, reports. M-Pesa Daraja + Africa's Talking SMS/USSD.",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "setup": "prisma generate && prisma migrate deploy && node prisma/seed.js",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev --name init",
+    "prisma:reset": "prisma migrate reset --force",
+    "prisma:studio": "prisma studio",
+    "seed": "node prisma/seed.js",
+    "check": "for f in $(find src prisma -name '*.js'); do node --check \"$f\" || exit 1; done && echo 'all files OK'"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.18.0",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2"
+  },
+  "devDependencies": {
+    "prisma": "^5.18.0"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  }
+}

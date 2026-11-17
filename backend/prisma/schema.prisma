@@ -1,0 +1,217 @@
+// ============================================================================
+// PAMOJA NETWORK — data model
+// PostgreSQL via Prisma. Status/role/method fields remain strings with a fixed
+// set of allowed values validated in the route layer.
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// User — a person. Logs in with `name` + password. Role is MEMBER or LEADER.
+// A user can lead some groups and be a plain member of others (via Membership).
+// ---------------------------------------------------------------------------
+model User {
+  id            Int      @id @default(autoincrement())
+  name          String   @unique
+  email         String?
+  contact       String?
+  monthlyIncome Float    @default(0)
+  passwordHash  String
+  role          String   @default("MEMBER") // MEMBER | LEADER
+
+  // notification preferences
+  prefSms       Boolean  @default(true)
+  prefEmail     Boolean  @default(false)
+  prefReminders Boolean  @default(true)
+
+  createdAt     DateTime @default(now())
+
+  ledGroups     Group[]        @relation("GroupLeader")
+  memberships   Membership[]
+  announcements Announcement[] @relation("AnnouncementAuthor")
+}
+
+// ---------------------------------------------------------------------------
+// Group — a chama. Created by a leader, joined via a 6-char token.
+// ---------------------------------------------------------------------------
+model Group {
+  id                 Int      @id @default(autoincrement())
+  name               String
+  purpose            String?
+  token              String   @unique
+  contributionAmount Float    @default(0)
+  cycle              String   @default("MONTHLY") // WEEKLY | BIWEEKLY | MONTHLY
+  fineDailyIncrease  Float    @default(0)
+  fineGraceDays      Int      @default(0)
+  fineRemindersEnabled Boolean @default(true)
+  createdAt          DateTime @default(now())
+
+  leaderId      Int
+  leader        User           @relation("GroupLeader", fields: [leaderId], references: [id])
+
+  memberships   Membership[]
+  contributions Contribution[]
+  loans         Loan[]
+  events        Event[]
+  announcements Announcement[]
+  fines         Fine[]
+  emergencies   Emergency[]
+}
+
+// ---------------------------------------------------------------------------
+// Membership — links a user to a group. Lifecycle: PENDING -> ACTIVE (approved)
+// or REJECTED. The leader's membership is created ACTIVE with role LEADER.
+// ---------------------------------------------------------------------------
+model Membership {
+  id       Int      @id @default(autoincrement())
+  userId   Int
+  groupId  Int
+  role     String   @default("MEMBER") // MEMBER | LEADER
+  status   String   @default("PENDING") // PENDING | ACTIVE | REJECTED
+  joinedAt DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id])
+  group Group @relation(fields: [groupId], references: [id])
+
+  contributions Contribution[]
+  loans         Loan[]
+  fines         Fine[]
+
+  @@unique([userId, groupId])
+  @@index([groupId])
+}
+
+// ---------------------------------------------------------------------------
+// Contribution — a payment into the group pool. Usually via M-Pesa STK push.
+// `flagged` marks statistical anomalies caught at creation time.
+// ---------------------------------------------------------------------------
+model Contribution {
+  id             Int      @id @default(autoincrement())
+  groupId        Int
+  membershipId   Int
+  amount         Float
+  method         String   @default("MPESA") // MPESA | CASH | BANK
+  status         String   @default("PENDING") // PENDING | PAID | FAILED
+  flagged        Boolean  @default(false)
+  phone          String?
+  mpesaCheckoutId String?
+  mpesaReceipt   String?
+  createdAt      DateTime @default(now())
+
+  group      Group      @relation(fields: [groupId], references: [id])
+  membership Membership @relation(fields: [membershipId], references: [id])
+
+  @@index([groupId])
+  @@index([membershipId])
+}
+
+// ---------------------------------------------------------------------------
+// Loan — a request against the pool, scored for default risk by the ML layer.
+// ---------------------------------------------------------------------------
+model Loan {
+  id           Int      @id @default(autoincrement())
+  groupId      Int
+  membershipId Int
+  amount       Float
+  termMonths   Int      @default(6)
+  purpose      String?
+  riskScore    Float    @default(0) // 0..1, higher = riskier
+  riskBand     String   @default("LOW") // LOW | MEDIUM | HIGH
+  status       String   @default("PENDING") // PENDING | APPROVED | REJECTED
+  decisionReason String?
+  anomalyFlag    Boolean  @default(false)
+  anomalyScore   Float    @default(0)
+  anomalySeverity String  @default("NONE")
+  anomalyReason  String?
+  createdAt    DateTime @default(now())
+
+  group      Group      @relation(fields: [groupId], references: [id])
+  membership Membership @relation(fields: [membershipId], references: [id])
+
+  @@index([groupId])
+  @@index([membershipId])
+}
+
+// ---------------------------------------------------------------------------
+// Event — a meeting / calendar entry for the group.
+// ---------------------------------------------------------------------------
+model Event {
+  id        Int      @id @default(autoincrement())
+  groupId   Int
+  title     String
+  date      DateTime
+  venue     String?
+  createdAt DateTime @default(now())
+
+  group Group @relation(fields: [groupId], references: [id])
+
+  @@index([groupId])
+}
+
+// ---------------------------------------------------------------------------
+// Announcement — a notice posted by a leader. Delivered over SMS to members.
+// ---------------------------------------------------------------------------
+model Announcement {
+  id        Int      @id @default(autoincrement())
+  groupId   Int
+  authorId  Int
+  title     String
+  body      String
+  createdAt DateTime @default(now())
+
+  group  Group @relation(fields: [groupId], references: [id])
+  author User  @relation("AnnouncementAuthor", fields: [authorId], references: [id])
+
+  @@index([groupId])
+}
+
+// ---------------------------------------------------------------------------
+// Fine — a penalty applied to a member (late payment, missed meeting, ...).
+// ---------------------------------------------------------------------------
+model Fine {
+  id           Int      @id @default(autoincrement())
+  groupId      Int
+  membershipId Int
+  amount       Float
+  baseAmount   Float    @default(0)
+  dailyIncrease Float   @default(0)
+  graceDays    Int      @default(0)
+  accruedDays  Int      @default(0)
+  accrualStoppedAt DateTime?
+  lastReminderAt DateTime?
+  mpesaCheckoutId String?
+  mpesaReceipt String?
+  paidAt       DateTime?
+  reason       String?
+  status       String   @default("UNPAID") // UNPAID | PAID | WAIVED
+  createdAt    DateTime @default(now())
+
+  group      Group      @relation(fields: [groupId], references: [id])
+  membership Membership @relation(fields: [membershipId], references: [id])
+
+  @@index([groupId])
+  @@index([membershipId])
+}
+
+// ---------------------------------------------------------------------------
+// Emergency — an urgent alert broadcast to the whole group over SMS.
+// ---------------------------------------------------------------------------
+model Emergency {
+  id        Int      @id @default(autoincrement())
+  groupId   Int
+  type      String   // MEDICAL | SECURITY | FINANCIAL | OTHER
+  message   String
+  notified  Int      @default(0) // how many members were SMS-notified
+  createdAt DateTime @default(now())
+
+  group Group @relation(fields: [groupId], references: [id])
+
+  @@index([groupId])
+}

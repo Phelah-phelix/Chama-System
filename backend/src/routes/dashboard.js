@@ -1,0 +1,116 @@
+import { Router } from "express";
+import { prisma } from "../db.js";
+import { asyncHandler } from "../lib/http.js";
+import { asId } from "../lib/validate.js";
+import { authRequired } from "../middleware/authRequired.js";
+import { requireMembership, getGroupOr404 } from "../lib/guards.js";
+import { groupBalance, memberContributed } from "../lib/finance.js";
+import { listAnomalies } from "../services/anomaly.js";
+
+const router = Router();
+router.use(authRequired);
+
+// GET /api/dashboard/leader -> { summary }
+// Aggregates every group the caller leads into one glance-able summary.
+// NOTE: `activeLoans` is a CURRENCY total (sum of APPROVED loan amounts) while
+// `pendingLoans`, `members`, `pendingMembers` and `anomalies` are COUNTS.
+router.get(
+  "/leader",
+  asyncHandler(async (req, res) => {
+    const groups = await prisma.group.findMany({ where: { leaderId: req.auth.id } });
+    const groupIds = groups.map((g) => g.id);
+
+    if (groupIds.length === 0) {
+      return res.json({
+        summary: {
+          totalContributions: 0,
+          groups: 0,
+          members: 0,
+          pendingMembers: 0,
+          activeLoans: 0,
+          pendingLoans: 0,
+          anomalies: 0,
+        },
+      });
+    }
+
+    const [contribAgg, members, pendingMembers, loanAgg, pendingLoans, anomalyLists] =
+      await Promise.all([
+        prisma.contribution.aggregate({
+          _sum: { amount: true },
+          where: { groupId: { in: groupIds }, status: "PAID" },
+        }),
+        prisma.membership.count({ where: { groupId: { in: groupIds }, status: "ACTIVE" } }),
+        prisma.membership.count({ where: { groupId: { in: groupIds }, status: "PENDING" } }),
+        prisma.loan.aggregate({
+          _sum: { amount: true },
+          where: { groupId: { in: groupIds }, status: "APPROVED" },
+        }),
+        prisma.loan.count({ where: { groupId: { in: groupIds }, status: "PENDING" } }),
+        Promise.all(groupIds.map((id) => listAnomalies(id))),
+      ]);
+
+    const anomalies = anomalyLists.reduce((sum, list) => sum + list.length, 0);
+
+    res.json({
+      summary: {
+        totalContributions: contribAgg._sum.amount || 0, // KES
+        groups: groups.length, // count
+        members, // count of ACTIVE memberships
+        pendingMembers, // count
+        activeLoans: loanAgg._sum.amount || 0, // KES (sum of APPROVED loans)
+        pendingLoans, // count
+        anomalies, // count
+      },
+    });
+  })
+);
+
+// GET /api/dashboard/member?groupId= -> { summary }
+router.get(
+  "/member",
+  asyncHandler(async (req, res) => {
+    const groupId = asId(req.query.groupId, "groupId");
+    await getGroupOr404(groupId);
+    const membership = await requireMembership(req.auth.id, groupId);
+
+    const [myContributions, myCount, groupPool, members, myApproved, latestLoan, nextEvent] =
+      await Promise.all([
+        memberContributed(membership.id),
+        prisma.contribution.count({ where: { membershipId: membership.id, status: "PAID" } }),
+        groupBalance(groupId),
+        prisma.membership.count({ where: { groupId, status: "ACTIVE" } }),
+        prisma.loan.aggregate({
+          _sum: { amount: true },
+          where: { membershipId: membership.id, status: "APPROVED" },
+        }),
+        prisma.loan.findFirst({
+          where: { membershipId: membership.id },
+          orderBy: { createdAt: "desc" },
+        }),
+        prisma.event.findFirst({
+          where: { groupId, date: { gte: new Date() } },
+          orderBy: { date: "asc" },
+        }),
+      ]);
+
+    // A friendly one-word status for the "My active loan" card footer.
+    let loanStatus = "none";
+    if (latestLoan) loanStatus = latestLoan.status === "APPROVED" ? "active" : latestLoan.status.toLowerCase();
+
+    res.json({
+      summary: {
+        myContributions, // KES
+        myCount, // count of PAID contributions
+        groupPool, // KES (net pot balance)
+        members, // count of ACTIVE members
+        myActiveLoan: myApproved._sum.amount || 0, // KES
+        loanStatus, // string
+        nextEvent: nextEvent ? nextEvent.date : null, // date | null
+        nextVenue: nextEvent?.venue || "", // string
+      },
+    });
+  })
+);
+
+export default router;
