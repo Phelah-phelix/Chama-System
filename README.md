@@ -141,3 +141,5 @@ and are git-ignored. Never commit real credentials. The provided `.env.example` 
 every variable with safe placeholder values.
 # pamoja-network-final
 # Pamoja-Network-Final
+# Pamoja-Network-Final
+# Chama-System
