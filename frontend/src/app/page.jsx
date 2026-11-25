@@ -5,6 +5,7 @@ import {
   Sparkles, ArrowRight, Check, Users, Wallet, TrendingUp, ShieldCheck,
   Landmark, CalendarDays, Smartphone, Siren, UserPlus, KeyRound, Signal,
   LineChart, UserCog, UserRound, ChevronDown, Phone, Mail, MapPin, BellRing,
+  PiggyBank, Shuffle, FileBarChart, Gavel,
 } from "lucide-react";
 import Brand from "@/components/Brand";
 import { useAuth } from "@/context/AuthContext";
@@ -174,13 +175,21 @@ export default function LandingPage() {
               <Feature icon={<Users size={22} />} bg="var(--ocean)" title="Groups & members"
                 text="Create a group, share a join token, and approve members with one tap." />
               <Feature icon={<Wallet size={22} />} bg="var(--green)" title="Contributions & M-Pesa"
-                text="Members pay in via M-Pesa; every shilling is logged and receipted by SMS." />
+                text="Choose chama contributions, savings, or merry-go-round payments before each M-Pesa STK push; receipts identify the area." />
+              <Feature icon={<PiggyBank size={22} />} bg="var(--teal)" title="Separate savings"
+                text="Track savings independently from regular chama contributions, with its own group report." />
               <Feature icon={<TrendingUp size={22} />} bg="var(--teal)" title="Contribution forecast"
                 text="See where your group's savings are heading with AI predictions." />
               <Feature icon={<ShieldCheck size={22} />} bg="var(--navy)" title="Anomaly detection"
                 text="Unusual entries are flagged early, protecting the group from errors and fraud." />
               <Feature icon={<Landmark size={22} />} bg="var(--ocean)" title="Loans made fair"
                 text="Request, review and approve loans with a data-backed default risk score." />
+              <Feature icon={<Gavel size={22} />} bg="var(--green)" title="Fines & reporting"
+                text="Manage fines and review separate group-wide reports for loans, fines, savings, and contributions." />
+              <Feature icon={<Shuffle size={22} />} bg="var(--teal)" title="Merry-go-round order"
+                text="Leaders select participants; the system randomly assigns a fixed payout number to each member." />
+              <Feature icon={<FileBarChart size={22} />} bg="var(--navy)" title="Reports for every area"
+                text="View separate reports for chama contributions, savings, fines, loans, and merry-go-round contributions." />
               <Feature icon={<CalendarDays size={22} />} bg="var(--teal)" title="Announcements & calendar"
                 text="Share meeting dates, venues and notices - no one is left out of the loop." />
               <Feature icon={<Smartphone size={22} />} bg="var(--green)" title="Works on basic phones"

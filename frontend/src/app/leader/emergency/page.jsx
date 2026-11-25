@@ -70,7 +70,11 @@ export default function LeaderEmergencyPage() {
               items.map((em) => (
                 <div className="list-row" key={em.id} style={{ alignItems: "flex-start" }}>
                   <div>
-                    <div className="row" style={{ gap: 8 }}><Badge kind="warn">{em.type}</Badge><span className="tiny">{fmt(em.createdAt)}</span></div>
+                    <div className="row" style={{ gap: 8 }}>
+                      <Badge kind={em.isRequest ? "bad" : "warn"}>{em.isRequest ? "Member request" : em.type}</Badge>
+                      {em.isRequest && <span className="tiny">From {em.requestedByName || "member"} · {em.type}</span>}
+                      <span className="tiny">{fmt(em.createdAt)}</span>
+                    </div>
                     <p style={{ fontSize: 14, marginTop: 6 }}>{em.message}</p>
                     <div className="tiny">Notified {em.notified ?? 0} members</div>
                   </div>

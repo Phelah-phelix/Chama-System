@@ -1,15 +1,17 @@
 "use client";
 import { useState } from "react";
-import { HandCoins, ShieldAlert, Check, X, Plus, TrendingUp } from "lucide-react";
+import { HandCoins, ShieldAlert, Check, X, Plus, TrendingUp, Wallet } from "lucide-react";
 import { PageHead, useAsync, useGroupPicker, Field } from "@/components/feature";
 import { Section, Loading, Empty, Badge, RiskBadge, Modal, useModal } from "@/components/ui";
 import { useToast } from "@/context/ToastContext";
 import { get, post, ksh } from "@/lib/api";
+import PaymentsView from "@/components/PaymentsView";
 
 export default function LeaderLoansPage() {
   const toast = useToast();
   const { group, picker, loading: gl } = useGroupPicker();
   const requestModal = useModal();
+  const [paying, setPaying] = useState(false);
   const key = group?.id;
   const { data, loading, reload } = useAsync(
     () => (key ? get(`/loans?groupId=${key}`) : Promise.resolve({ loans: [], anomalies: [] })),
@@ -24,20 +26,26 @@ export default function LeaderLoansPage() {
   const loans = data?.loans || [];
   const anomalies = data?.anomalies || [];
   const pending = loans.filter((l) => l.status === "PENDING");
-  const active = loans.filter((l) => l.status === "APPROVED");
+  const active = loans.filter((l) => l.status === "APPROVED" && l.outstanding > 0);
 
   return (
     <div className="reveal">
       <PageHead base="/leader" baseLabel="Dashboard" title="Loans"
         subtitle="Review anomalies, approve or decline requests, and track every loan — each scored for default risk by AI."
-        action={group && <button className="btn" onClick={() => requestModal.show()}><Plus size={18} /> Request a loan</button>} />
+        action={group && (
+          <div className="row wrap" style={{ gap: 8 }}>
+            <button className="btn btn--ghost" onClick={() => setPaying((visible) => !visible)}><Wallet size={17} /> {paying ? "Close payment" : "Pay my loan"}</button>
+            <button className="btn" onClick={() => requestModal.show()}><Plus size={18} /> Request a loan</button>
+          </div>
+        )} />
       {picker}
+      {paying && group && <PaymentsView groupId={group.id} initialArea="LOAN" />}
 
       {gl || loading ? <Loading /> : !group ? null : (
         <>
           <div className="stat-row">
             <div className="stat"><div className="stat__label">Pending review</div><div className="stat__value">{pending.length}</div></div>
-            <div className="stat"><div className="stat__label">Active loans</div><div className="stat__value">{ksh(active.reduce((s, l) => s + l.amount, 0))}</div></div>
+            <div className="stat"><div className="stat__label">Outstanding loans</div><div className="stat__value">{ksh(active.reduce((s, l) => s + l.outstanding, 0))}</div></div>
             <div className="stat"><div className="stat__label">Anomalies</div><div className="stat__value" style={{ color: anomalies.length ? "var(--spark-700)" : undefined }}>{anomalies.length}</div></div>
           </div>
 
@@ -85,15 +93,16 @@ export default function LeaderLoansPage() {
           <Section title="All loan requests" icon={<TrendingUp size={18} className="muted" />}>
             {loans.length === 0 ? <Empty>No loans requested yet.</Empty> : (
               <table className="table">
-                <thead><tr><th>Member</th><th>Amount</th><th>Term</th><th>AI risk</th><th>Status</th><th>Requested</th></tr></thead>
+                <thead><tr><th>Member</th><th>Amount</th><th>Outstanding</th><th>Term</th><th>AI risk</th><th>Status</th><th>Requested</th></tr></thead>
                 <tbody>
                   {loans.map((l) => (
                     <tr key={l.id}>
                       <td><b>{l.memberName}</b><div className="tiny">{l.purpose}</div></td>
                       <td className="mono">{ksh(l.amount)}</td>
+                      <td className="mono">{ksh(l.outstanding)}</td>
                       <td>{l.termMonths} mo</td>
                       <td><RiskBadge score={l.riskScore} band={l.riskBand} /></td>
-                      <td><Badge kind={l.status === "APPROVED" ? "ok" : l.status === "PENDING" ? "warn" : l.status === "REJECTED" ? "bad" : "info"}>{l.status}</Badge></td>
+                      <td><Badge kind={l.status === "APPROVED" ? (l.outstanding > 0 ? "ok" : "info") : l.status === "PENDING" ? "warn" : l.status === "REJECTED" ? "bad" : "info"}>{l.status === "APPROVED" && l.outstanding <= 0 ? "REPAID" : l.status}</Badge></td>
                       <td>{fmt(l.createdAt)}</td>
                     </tr>
                   ))}

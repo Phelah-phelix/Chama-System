@@ -28,9 +28,14 @@ router.post("/callback", async (req, res) => {
           const contact = contribution.membership?.user?.contact;
           if (contact) {
             const ref = result.receipt ? ` Ref ${result.receipt}.` : "";
+            const area = {
+              CHAMA: "chama contribution",
+              SAVINGS: "savings",
+              MERRY_GO_ROUND: "merry-go-round contribution",
+            }[contribution.category] || "contribution";
             notify(
               contact,
-              `PAMOJA: Contribution of KES ${contribution.amount} to "${contribution.group.name}" received.${ref}`
+              `PAMOJA: ${area} payment of KES ${contribution.amount} to "${contribution.group.name}" received.${ref}`
             );
           }
         } else {
@@ -64,8 +69,41 @@ router.post("/callback", async (req, res) => {
               notify(fine.membership.user.contact, `PAMOJA: Your fine payment prompt for "${fine.group.name}" was not completed. You can try again from the Fines tab.`);
             }
           }
-        } else {
-          console.warn(`[mpesa] callback for unknown CheckoutRequestID ${result.checkoutId}`);
+        } else if (!fine) {
+          const loanPayment = await prisma.loanPayment.findFirst({
+            where: { mpesaCheckoutId: result.checkoutId },
+            include: { loan: { include: { membership: { include: { user: true } }, group: true } } },
+          });
+          if (loanPayment && loanPayment.status === "PENDING") {
+            if (result.success) {
+              const updated = await prisma.loanPayment.update({
+                where: { id: loanPayment.id },
+                data: {
+                  status: "PAID",
+                  amount: result.amount ? Number(result.amount) : loanPayment.amount,
+                  mpesaReceipt: result.receipt || undefined,
+                },
+              });
+              const contact = loanPayment.loan.membership.user.contact;
+              if (contact) {
+                notify(
+                  contact,
+                  `PAMOJA: Loan repayment of KES ${updated.amount} to "${loanPayment.loan.group.name}" received.${result.receipt ? ` Ref ${result.receipt}.` : ""}`
+                );
+              }
+            } else {
+              await prisma.loanPayment.update({
+                where: { id: loanPayment.id },
+                data: { status: "FAILED" },
+              });
+              const contact = loanPayment.loan.membership.user.contact;
+              if (contact) {
+                notify(contact, `PAMOJA: Your loan repayment prompt for "${loanPayment.loan.group.name}" was not completed. You can try again from Loans.`);
+              }
+            }
+          } else if (!loanPayment) {
+            console.warn(`[mpesa] callback for unknown CheckoutRequestID ${result.checkoutId}`);
+          }
         }
       }
     } else {

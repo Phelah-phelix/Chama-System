@@ -122,6 +122,19 @@ the Isolation Forest was trained on mortgage applications and is not calibrated
 as a chama-loan eligibility rule. Without the ML service, the eligibility
 checks and default-risk heuristic still run, but ML anomaly screening is skipped.
 
+### Payment areas and repayments
+
+Contribution payments are recorded separately as `CHAMA`, `SAVINGS`, or
+`MERRY_GO_ROUND`; the chosen area is also sent in the M-Pesa STK prompt. Fine
+payments continue to use the fine-specific flow. Members can make partial
+repayments against approved loans, limited to the remaining balance. Confirmed
+M-Pesa callbacks are stored as loan payment records and included in balances
+and reports. Apply the latest Prisma migrations before starting the API.
+
+Group leaders can start a merry-go-round round by selecting active members.
+The backend randomly assigns and stores a fixed number for each participant;
+active group members can view the current order after logging in.
+
 ### Neon and existing local data
 
 Prisma now targets PostgreSQL. The checked-in migration creates the schema in a

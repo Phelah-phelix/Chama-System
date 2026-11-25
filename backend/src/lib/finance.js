@@ -4,9 +4,7 @@ import { prisma } from "../db.js";
 // Financial aggregation helpers. Kept in one place so "balance", "contributed"
 // and the monthly series mean the same thing across dashboards and reports.
 //
-//   pool balance = PAID contributions + PAID fines - APPROVED loans
-//
-// (APPROVED loans are treated as disbursed out of the pool.)
+//   pool balance = PAID contributions + PAID fines - outstanding approved loans
 // ---------------------------------------------------------------------------
 
 export async function sumPaidContributions(groupId) {
@@ -18,11 +16,20 @@ export async function sumPaidContributions(groupId) {
 }
 
 export async function sumApprovedLoans(groupId) {
-  const r = await prisma.loan.aggregate({
-    _sum: { amount: true },
+  const loans = await prisma.loan.findMany({
     where: { groupId, status: "APPROVED" },
+    select: {
+      amount: true,
+      payments: {
+        where: { status: "PAID" },
+        select: { amount: true },
+      },
+    },
   });
-  return r._sum.amount || 0;
+  return loans.reduce((total, loan) => {
+    const paid = loan.payments.reduce((sum, payment) => sum + payment.amount, 0);
+    return total + Math.max(0, loan.amount - paid);
+  }, 0);
 }
 
 export async function sumPaidFines(groupId) {

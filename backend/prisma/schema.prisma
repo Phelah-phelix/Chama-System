@@ -36,6 +36,8 @@ model User {
   ledGroups     Group[]        @relation("GroupLeader")
   memberships   Membership[]
   announcements Announcement[] @relation("AnnouncementAuthor")
+  merryGoRoundsCreated MerryGoRound[] @relation("MerryGoRoundCreator")
+  emergencyRequests Emergency[] @relation("EmergencyRequester")
 }
 
 // ---------------------------------------------------------------------------
@@ -63,6 +65,9 @@ model Group {
   announcements Announcement[]
   fines         Fine[]
   emergencies   Emergency[]
+  merryGoRounds MerryGoRound[]
+  targetSavings TargetSavings[]
+  savingsWithdrawals SavingsWithdrawal[]
 }
 
 // ---------------------------------------------------------------------------
@@ -83,6 +88,9 @@ model Membership {
   contributions Contribution[]
   loans         Loan[]
   fines         Fine[]
+  merryGoRounds MerryGoRoundMember[]
+  targetSavings TargetSavings[]
+  savingsWithdrawals SavingsWithdrawal[]
 
   @@unique([userId, groupId])
   @@index([groupId])
@@ -98,18 +106,63 @@ model Contribution {
   membershipId   Int
   amount         Float
   method         String   @default("MPESA") // MPESA | CASH | BANK
+  category       String   @default("CHAMA") // CHAMA | SAVINGS | MERRY_GO_ROUND
   status         String   @default("PENDING") // PENDING | PAID | FAILED
   flagged        Boolean  @default(false)
   phone          String?
   mpesaCheckoutId String?
   mpesaReceipt   String?
+  merryGoRoundId Int?
+  savingsType    String   @default("GENERAL") // GENERAL | TARGET
+  targetSavingsId Int?
   createdAt      DateTime @default(now())
 
-  group      Group      @relation(fields: [groupId], references: [id])
-  membership Membership @relation(fields: [membershipId], references: [id])
+  group         Group         @relation(fields: [groupId], references: [id])
+  membership    Membership    @relation(fields: [membershipId], references: [id])
+  merryGoRound  MerryGoRound? @relation(fields: [merryGoRoundId], references: [id])
+  targetSavings TargetSavings? @relation(fields: [targetSavingsId], references: [id])
 
   @@index([groupId])
   @@index([membershipId])
+  @@index([groupId, category])
+}
+
+model TargetSavings {
+  id           Int      @id @default(autoincrement())
+  groupId      Int
+  membershipId Int
+  reason       String
+  targetAmount Float
+  targetDate   DateTime
+  status       String   @default("ACTIVE") // ACTIVE | COMPLETED | WITHDRAWN
+  createdAt    DateTime @default(now())
+
+  group       Group          @relation(fields: [groupId], references: [id])
+  membership  Membership     @relation(fields: [membershipId], references: [id])
+  contributions Contribution[]
+  withdrawals SavingsWithdrawal[]
+
+  @@index([groupId])
+  @@index([membershipId])
+  @@index([groupId, membershipId])
+}
+
+model SavingsWithdrawal {
+  id             Int      @id @default(autoincrement())
+  groupId        Int
+  membershipId   Int
+  targetSavingsId Int?
+  amount         Float
+  reason         String?
+  createdAt      DateTime @default(now())
+
+  group         Group          @relation(fields: [groupId], references: [id])
+  membership    Membership     @relation(fields: [membershipId], references: [id])
+  targetSavings TargetSavings? @relation(fields: [targetSavingsId], references: [id])
+
+  @@index([groupId])
+  @@index([membershipId])
+  @@index([targetSavingsId])
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +187,7 @@ model Loan {
 
   group      Group      @relation(fields: [groupId], references: [id])
   membership Membership @relation(fields: [membershipId], references: [id])
+  payments   LoanPayment[]
 
   @@index([groupId])
   @@index([membershipId])
@@ -204,14 +258,68 @@ model Fine {
 // Emergency — an urgent alert broadcast to the whole group over SMS.
 // ---------------------------------------------------------------------------
 model Emergency {
-  id        Int      @id @default(autoincrement())
-  groupId   Int
-  type      String   // MEDICAL | SECURITY | FINANCIAL | OTHER
-  message   String
-  notified  Int      @default(0) // how many members were SMS-notified
-  createdAt DateTime @default(now())
+  id                Int      @id @default(autoincrement())
+  groupId           Int
+  type              String   // MEDICAL | SECURITY | FINANCIAL | OTHER
+  message           String
+  notified          Int      @default(0) // how many members were SMS-notified
+  isRequest         Boolean  @default(false)
+  requestedByUserId Int?
+  createdAt         DateTime @default(now())
 
-  group Group @relation(fields: [groupId], references: [id])
+  group       Group @relation(fields: [groupId], references: [id])
+  requestedBy User? @relation("EmergencyRequester", fields: [requestedByUserId], references: [id], onDelete: SetNull)
 
-  @@index([groupId])
+  @@index([groupId, isRequest])
+  @@index([requestedByUserId])
+}
+
+// ---------------------------------------------------------------------------
+// Merry-go-round — a leader-selected set of members assigned a randomized,
+// fixed payout position for a round. Starting another round archives the
+// previous open round; the assignments remain available for reports.
+// ---------------------------------------------------------------------------
+model MerryGoRound {
+  id              Int      @id @default(autoincrement())
+  groupId         Int
+  createdByUserId Int
+  status          String   @default("OPEN") // OPEN | COMPLETED
+  createdAt       DateTime @default(now())
+
+  group     Group                @relation(fields: [groupId], references: [id])
+  createdBy User                 @relation("MerryGoRoundCreator", fields: [createdByUserId], references: [id])
+  members   MerryGoRoundMember[]
+  contributions Contribution[]
+
+  @@index([groupId, createdAt])
+}
+
+model MerryGoRoundMember {
+  id           Int @id @default(autoincrement())
+  merryGoRoundId Int
+  membershipId Int
+  position     Int
+
+  merryGoRound MerryGoRound @relation(fields: [merryGoRoundId], references: [id])
+  membership   Membership   @relation(fields: [membershipId], references: [id])
+
+  @@unique([merryGoRoundId, membershipId])
+  @@unique([merryGoRoundId, position])
+  @@index([membershipId])
+}
+
+model LoanPayment {
+  id              Int      @id @default(autoincrement())
+  loanId          Int
+  amount          Float
+  method          String   @default("MPESA")
+  status          String   @default("PENDING") // PENDING | PAID | FAILED
+  phone           String?
+  mpesaCheckoutId String?  @unique
+  mpesaReceipt    String?
+  createdAt       DateTime @default(now())
+
+  loan Loan @relation(fields: [loanId], references: [id])
+
+  @@index([loanId, status])
 }

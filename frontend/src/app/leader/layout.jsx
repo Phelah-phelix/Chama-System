@@ -2,8 +2,7 @@ import "../dashboard.css";
 import DashboardShell from "@/components/DashboardShell";
 import { leaderNav } from "@/lib/nav";
 
-// The sidebar hides the Dashboard-home blurb entry's card-only siblings by simply
-// listing every nav item; the home card grid is rendered by the page itself.
+// The dashboard home page also renders cards for the other primary destinations.
 export default function LeaderLayout({ children }) {
   return (
     <DashboardShell role="LEADER" nav={leaderNav}>

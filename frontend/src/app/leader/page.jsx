@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { ArrowRight, Users, HandCoins, Wallet, Clock } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { leaderNav } from "@/lib/nav";
 import { useAuth } from "@/context/AuthContext";
 import { useAsync } from "@/components/feature";
@@ -35,7 +35,7 @@ export default function LeaderHome() {
         </div>
       )}
 
-      <div className="section-title">Manage your chama</div>
+      <div className="section-title">Your dashboard</div>
       <div className="dash-grid">
         {cards.map((c) => (
           <Link key={c.href} href={c.href} className="dash-card" style={{ "--tint": c.tint }}>

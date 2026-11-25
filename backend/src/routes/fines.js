@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../db.js";
 import { asyncHandler, badRequest, forbidden, notFound } from "../lib/http.js";
-import { asId, asNumber, asString } from "../lib/validate.js";
+import { asId, asNumber, asString, normalizePhone } from "../lib/validate.js";
 import { authRequired } from "../middleware/authRequired.js";
 import { requireActiveMembership, requireGroupLeader, getGroupOr404 } from "../lib/guards.js";
 import { notify } from "../services/sms.js";
@@ -199,11 +199,11 @@ router.post(
     if (membership.id !== fine.membershipId) throw forbidden("Only the fined member can pay this fine.");
     if (fine.status !== "UNPAID") throw badRequest("This fine is not payable.");
     if (fine.mpesaCheckoutId) throw badRequest("A payment prompt is already pending for this fine.");
-    if (!fine.membership.user.contact) throw badRequest("Add a phone number to your profile before paying by M-Pesa.");
+    const phone = normalizePhone(req.body?.phone || fine.membership.user.contact, "M-Pesa phone number");
 
     const current = await refreshFineAmount(fine);
     const push = await stkPush({
-      phone: fine.membership.user.contact,
+      phone,
       amount: current.amount,
       accountRef: `FINE${fine.id}`,
       description: "Fine payment",

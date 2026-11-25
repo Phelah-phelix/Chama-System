@@ -1,5 +1,14 @@
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const frontendRoot = dirname(fileURLToPath(import.meta.url));
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  turbopack: {
+    root: frontendRoot,
+  },
+  allowedDevOrigins: ["192.168.0.80"],
   async rewrites() {
     return [
       {

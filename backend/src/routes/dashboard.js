@@ -12,7 +12,7 @@ router.use(authRequired);
 
 // GET /api/dashboard/leader -> { summary }
 // Aggregates every group the caller leads into one glance-able summary.
-// NOTE: `activeLoans` is a CURRENCY total (sum of APPROVED loan amounts) while
+// NOTE: `activeLoans` is the CURRENCY total still outstanding on approved loans while
 // `pendingLoans`, `members`, `pendingMembers` and `anomalies` are COUNTS.
 router.get(
   "/leader",
@@ -34,7 +34,7 @@ router.get(
       });
     }
 
-    const [contribAgg, members, pendingMembers, loanAgg, pendingLoans, anomalyLists] =
+    const [contribAgg, members, pendingMembers, approvedLoans, pendingLoans, anomalyLists] =
       await Promise.all([
         prisma.contribution.aggregate({
           _sum: { amount: true },
@@ -42,15 +42,22 @@ router.get(
         }),
         prisma.membership.count({ where: { groupId: { in: groupIds }, status: "ACTIVE" } }),
         prisma.membership.count({ where: { groupId: { in: groupIds }, status: "PENDING" } }),
-        prisma.loan.aggregate({
-          _sum: { amount: true },
+        prisma.loan.findMany({
           where: { groupId: { in: groupIds }, status: "APPROVED" },
+          select: {
+            amount: true,
+            payments: { where: { status: "PAID" }, select: { amount: true } },
+          },
         }),
         prisma.loan.count({ where: { groupId: { in: groupIds }, status: "PENDING" } }),
         Promise.all(groupIds.map((id) => listAnomalies(id))),
       ]);
 
     const anomalies = anomalyLists.reduce((sum, list) => sum + list.length, 0);
+    const activeLoans = approvedLoans.reduce((sum, loan) => {
+      const repaid = loan.payments.reduce((paid, payment) => paid + payment.amount, 0);
+      return sum + Math.max(0, loan.amount - repaid);
+    }, 0);
 
     res.json({
       summary: {
@@ -58,7 +65,7 @@ router.get(
         groups: groups.length, // count
         members, // count of ACTIVE memberships
         pendingMembers, // count
-        activeLoans: loanAgg._sum.amount || 0, // KES (sum of APPROVED loans)
+        activeLoans, // KES (outstanding approved loans)
         pendingLoans, // count
         anomalies, // count
       },
@@ -80,9 +87,13 @@ router.get(
         prisma.contribution.count({ where: { membershipId: membership.id, status: "PAID" } }),
         groupBalance(groupId),
         prisma.membership.count({ where: { groupId, status: "ACTIVE" } }),
-        prisma.loan.aggregate({
-          _sum: { amount: true },
+        prisma.loan.findMany({
           where: { membershipId: membership.id, status: "APPROVED" },
+          select: {
+            id: true,
+            amount: true,
+            payments: { where: { status: "PAID" }, select: { amount: true } },
+          },
         }),
         prisma.loan.findFirst({
           where: { membershipId: membership.id },
@@ -96,7 +107,15 @@ router.get(
 
     // A friendly one-word status for the "My active loan" card footer.
     let loanStatus = "none";
-    if (latestLoan) loanStatus = latestLoan.status === "APPROVED" ? "active" : latestLoan.status.toLowerCase();
+    if (latestLoan) {
+      if (latestLoan.status === "APPROVED") {
+        const approvedBalance = myApproved.find((loan) => loan.id === latestLoan.id);
+        const repaid = approvedBalance?.payments.reduce((sum, payment) => sum + payment.amount, 0) || 0;
+        loanStatus = latestLoan.amount - repaid > 0 ? "active" : "repaid";
+      } else {
+        loanStatus = latestLoan.status.toLowerCase();
+      }
+    }
 
     res.json({
       summary: {
@@ -104,7 +123,7 @@ router.get(
         myCount, // count of PAID contributions
         groupPool, // KES (net pot balance)
         members, // count of ACTIVE members
-        myActiveLoan: myApproved._sum.amount || 0, // KES
+        myActiveLoan: myApproved.reduce((sum, loan) => sum + Math.max(0, loan.amount - loan.payments.reduce((paid, payment) => paid + payment.amount, 0)), 0), // KES
         loanStatus, // string
         nextEvent: nextEvent ? nextEvent.date : null, // date | null
         nextVenue: nextEvent?.venue || "", // string

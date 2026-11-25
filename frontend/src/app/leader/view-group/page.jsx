@@ -155,7 +155,7 @@ function ContributionsTab({ group }) {
               <tr key={c.id}>
                 <td><b>{c.memberName}</b></td>
                 <td className="mono">{ksh(c.amount)}</td>
-                <td>{c.method}</td>
+                <td>{categoryLabel(c.category)}</td>
                 <td>{fmt(c.createdAt)}</td>
                 <td><Badge kind={c.status === "PAID" ? "ok" : c.status === "PENDING" ? "warn" : "bad"}>{c.status}</Badge>
                     {c.flagged && <Badge kind="bad">⚠ anomaly</Badge>}</td>
@@ -172,21 +172,29 @@ function ContributeModal({ m, group, onDone }) {
   const toast = useToast();
   const [amount, setAmount] = useState("");
   const [phone, setPhone] = useState("");
+  const [category, setCategory] = useState("CHAMA");
   const [busy, setBusy] = useState(false);
 
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
     try {
-      await post("/contributions", { groupId: group.id, amount: Number(amount), phone: phone.trim() });
-      toast.ok("Contribution initiated — an M-Pesa prompt has been sent.");
-      m.close(); setAmount(""); setPhone(""); onDone();
+      await post("/contributions", { groupId: group.id, amount: Number(amount), phone: phone.trim(), category });
+      toast.ok("Contribution initiated — the M-Pesa prompt identifies its contribution area.");
+      m.close(); setAmount(""); setPhone(""); setCategory("CHAMA"); onDone();
     } catch (e) { toast.bad(e.message); } finally { setBusy(false); }
   }
 
   return (
     <Modal open={m.open} onClose={m.close} title="Record a contribution">
       <form onSubmit={submit} className="stack" style={{ "--s": "16px" }}>
+        <Field label="Contribution area" hint={category === "MERRY_GO_ROUND" ? "You must be included in the current round to contribute." : undefined}>
+          <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="CHAMA">Regular chama contribution</option>
+            <option value="SAVINGS">Savings</option>
+            <option value="MERRY_GO_ROUND">Merry-go-round contribution</option>
+          </select>
+        </Field>
         <Field label="Amount (KES)"><input className="input mono" type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={group ? String(group.contributionAmount) : "1000"} required /></Field>
         <Field label="M-Pesa phone number" hint="An STK push is sent to this number to confirm payment.">
           <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="2547XXXXXXXX" required />
@@ -195,6 +203,14 @@ function ContributeModal({ m, group, onDone }) {
       </form>
     </Modal>
   );
+}
+
+function categoryLabel(category) {
+  return {
+    CHAMA: "Chama contribution",
+    SAVINGS: "Savings",
+    MERRY_GO_ROUND: "Merry-go-round",
+  }[category] || "Chama contribution";
 }
 
 const initials = (n = "?") => n.split(" ").map((s) => s[0]).slice(0, 2).join("").toUpperCase();

@@ -22,6 +22,8 @@ import chatbotRoutes from "./routes/chatbot.js";
 import mpesaRoutes from "./routes/mpesa.js";
 import ussdRoutes from "./routes/ussd.js";
 import publicRoutes from "./routes/public.js";
+import merryGoRoundRoutes from "./routes/merryGoRound.js";
+import savingsRoutes from "./routes/savings.js";
 
 const app = express();
 
@@ -60,6 +62,8 @@ app.use("/api/chatbot", chatbotRoutes);
 app.use("/api/mpesa", mpesaRoutes);
 app.use("/api/ussd", ussdRoutes);
 app.use("/api/public", publicRoutes);
+app.use("/api/merry-go-round", merryGoRoundRoutes);
+app.use("/api/savings", savingsRoutes);
 
 // Unknown /api route -> JSON 404; all thrown errors -> JSON { message }.
 app.use("/api", notFoundHandler);

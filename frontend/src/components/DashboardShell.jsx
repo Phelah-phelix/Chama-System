@@ -19,7 +19,10 @@ export default function DashboardShell({ role, nav, children }) {
   const [open, setOpen] = useState(false);      // mobile sidebar
   const [menu, setMenu] = useState(false);      // user dropdown
 
-  const active = nav.find((n) => pathname === n.href) || nav.find((n) => n.href !== `/${role.toLowerCase()}` && pathname.startsWith(n.href));
+  const active = nav.find((n) =>
+    pathname === n.href
+    || n.activePaths?.some((path) => pathname === path || pathname.startsWith(`${path}/`))
+  ) || nav.find((n) => n.href !== `/${role.toLowerCase()}` && pathname.startsWith(n.href));
   const initials = (user?.name || "?").split(" ").map((s) => s[0]).slice(0, 2).join("").toUpperCase();
   const base = `/${role.toLowerCase()}`;
   const settingsHref = `${base}/settings`;
@@ -37,7 +40,11 @@ export default function DashboardShell({ role, nav, children }) {
             <div className="sidebar__brand"><Brand size={140} /></div>
             <div className="sidebar__section">{role === "LEADER" ? "Leader workspace" : "Member workspace"}</div>
             {nav.map((n) => {
-              const isActive = n.href === base ? pathname === base : pathname.startsWith(n.href);
+              const isActive = n.href === base
+                ? pathname === base
+                : pathname === n.href
+                  || pathname.startsWith(`${n.href}/`)
+                  || n.activePaths?.some((path) => pathname === path || pathname.startsWith(`${path}/`));
               return (
                 <Link key={n.href} href={n.href} className={`navlink ${isActive ? "active" : ""}`} onClick={() => setOpen(false)}>
                   {n.icon}<span>{n.label}</span>

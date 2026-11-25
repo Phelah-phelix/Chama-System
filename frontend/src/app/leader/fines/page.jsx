@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Gavel, Plus, Undo2, PauseCircle } from "lucide-react";
+import { Gavel, Plus, Undo2, PauseCircle, Wallet } from "lucide-react";
 import { PageHead, useAsync, useGroupPicker, Field } from "@/components/feature";
 import { Section, Loading, Empty, Badge, Modal, useModal } from "@/components/ui";
 import { useToast } from "@/context/ToastContext";
 import { get, post, put, ksh } from "@/lib/api";
+import PaymentsView from "@/components/PaymentsView";
 
 const REASONS = ["Late contribution", "Missed meeting", "Missed contribution", "Late loan repayment", "Other"];
 
@@ -15,6 +16,7 @@ export default function LeaderFinesPage() {
   const key = group?.id;
   const [waivingId, setWaivingId] = useState(null);
   const [stoppingId, setStoppingId] = useState(null);
+  const [paying, setPaying] = useState(false);
   const { data, loading, reload } = useAsync(
     () => (key ? get(`/fines?groupId=${key}`) : Promise.resolve({ fines: [], members: [], policy: {} })), [key]
   );
@@ -87,8 +89,14 @@ export default function LeaderFinesPage() {
     <div className="reveal">
       <PageHead base="/leader" baseLabel="Dashboard" title="Fines"
         subtitle="Issue fines for late or missed contributions, set the default accrual policy for the group, and stop future daily increases when needed."
-        action={group && <button className="btn" onClick={() => modal.show()}><Plus size={18} /> Issue fine</button>} />
+        action={group && (
+          <div className="row wrap" style={{ gap: 8 }}>
+            <button className="btn btn--ghost" onClick={() => setPaying((visible) => !visible)}><Wallet size={17} /> {paying ? "Close payment" : "Pay my fine"}</button>
+            <button className="btn" onClick={() => modal.show()}><Plus size={18} /> Issue fine</button>
+          </div>
+        )} />
       {picker}
+      {paying && group && <PaymentsView groupId={group.id} initialArea="FINE" />}
 
       {gl || loading ? <Loading /> : !group ? null : (
         <>

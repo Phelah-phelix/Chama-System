@@ -48,7 +48,7 @@ export default function MemberHome() {
         </div>
       )}
 
-      <div className="section-title">Your chama tools</div>
+      <div className="section-title">Your dashboard</div>
       <div className="dash-grid">
         {cards.map((c) => (
           <Link key={c.href} href={c.href} className="dash-card" style={{ "--tint": c.tint }}>

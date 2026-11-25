@@ -28,7 +28,7 @@ export default function HelpView({ role, base }) {
 
   return (
     <div className="reveal">
-      <PageHead base={base} baseLabel="Dashboard" title="Chatbot help"
+      <PageHead base={base} baseLabel="Dashboard" title="Chatbot"
         subtitle="Ask Rafiki, your Pamoja assistant, or browse the common questions below." />
 
       <div className="grid-lg">

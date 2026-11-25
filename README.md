@@ -121,18 +121,20 @@ account data and API requests still require a connection.
 ## Features
 
 **Leader dashboard** — Create Group (generate token, purpose, name, initiate contribution),
-View Group (approve/reject members, contribute, view contributions), Loans (view anomalies,
-approve loans, request/view loans), Calendar (event date + venue), Announcements (edit/view),
-Contribution Prediction (forecast graph), Emergency (raise an alert), Chatbot help, plus
-Financial Reports, Fines, and Settings.
+View Group (approve/reject members, view contributions), Savings, Loans (review and repay
+approved loans), Calendar, Announcements, Contribution Prediction, Emergency, Chatbot help,
+Fines, a combined payment hub, randomized merry-go-round setup, and separate financial reports.
 
-**Member dashboard** — token-gated entry, then View Group, Contribution (view + make via
-M-Pesa), Announcements (view/make + flagged anomalies), Calendar, Contribution Prediction,
-Loans (view/request), Chatbot help, and Settings.
+**Member dashboard** — token-gated entry, then View Group, Chama Contributions, Savings,
+Fines (view/pay via M-Pesa), Announcements, Calendar, Contribution Prediction, Loans
+(view/request/repay via M-Pesa), merry-go-round number and contribution, a combined payment
+hub, separate group reports, Chatbot help, and Settings.
 
 **Cross-cutting (mandatory chama features added):** password hashing + JWT, role-based access,
 fines for late contributions, per-member and per-group financial statements, SMS notifications,
-USSD access for basic phones, M-Pesa STK push, merry-go-round payout order, and a full audit trail.
+USSD access for basic phones, categorized M-Pesa STK push payments, loan repayment tracking,
+leader-selected randomized merry-go-round order, and separate reports for chama contributions,
+savings, fines, loans, and merry-go-round contributions.
 
 ## Security note
 

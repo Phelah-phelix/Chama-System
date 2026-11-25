@@ -1,13 +1,14 @@
 import { Router } from "express";
 import { prisma } from "../db.js";
-import { asyncHandler, notFound, badRequest } from "../lib/http.js";
-import { asId, asNumber, optionalString } from "../lib/validate.js";
+import { asyncHandler, notFound, badRequest, forbidden } from "../lib/http.js";
+import { asId, asNumber, normalizePhone, optionalString } from "../lib/validate.js";
 import { authRequired } from "../middleware/authRequired.js";
 import { requireActiveMembership, requireGroupLeader, getGroupOr404 } from "../lib/guards.js";
 import { detectLoanAnomaly, scoreLoan } from "../services/ml.js";
 import { listAnomalies } from "../services/anomaly.js";
 import { memberContributed, groupBalance } from "../lib/finance.js";
 import { notify } from "../services/sms.js";
+import { stkPush } from "../services/mpesa.js";
 
 const router = Router();
 router.use(authRequired);
@@ -25,26 +26,47 @@ router.get(
       include: { membership: { include: { user: true } } },
       orderBy: { createdAt: "desc" },
     });
+    const paymentTotals = rows.length
+      ? await prisma.loanPayment.groupBy({
+        by: ["loanId", "status"],
+        where: { loanId: { in: rows.map((loan) => loan.id) }, status: { in: ["PAID", "PENDING"] } },
+        _sum: { amount: true },
+      })
+      : [];
+    const paymentsByLoan = new Map();
+    for (const payment of paymentTotals) {
+      const amounts = paymentsByLoan.get(payment.loanId) || { paid: 0, pending: 0 };
+      if (payment.status === "PAID") amounts.paid = payment._sum.amount || 0;
+      if (payment.status === "PENDING") amounts.pending = payment._sum.amount || 0;
+      paymentsByLoan.set(payment.loanId, amounts);
+    }
     const anomalies = await listAnomalies(groupId);
 
     res.json({
-      loans: rows.map((l) => ({
-        id: l.id,
-        memberName: l.membership?.user?.name || "Member",
-        mine: l.membership?.userId === req.auth.id,
-        amount: l.amount,
-        termMonths: l.termMonths,
-        purpose: l.purpose || "",
-        riskScore: l.riskScore,
-        riskBand: l.riskBand,
-        decisionReason: l.decisionReason,
-        anomalyFlag: l.anomalyFlag,
-        anomalyScore: l.anomalyScore,
-        anomalySeverity: l.anomalySeverity,
-        anomalyReason: l.anomalyReason,
-        status: l.status,
-        createdAt: l.createdAt,
-      })),
+      loans: rows.map((l) => {
+        const payments = paymentsByLoan.get(l.id) || { paid: 0, pending: 0 };
+        return {
+          id: l.id,
+          memberName: l.membership?.user?.name || "Member",
+          mine: l.membership?.userId === req.auth.id,
+          amount: l.amount,
+          paidAmount: payments.paid,
+          outstanding: Math.max(0, l.amount - payments.paid),
+          availableForPayment: Math.max(0, l.amount - payments.paid - payments.pending),
+          paymentPending: payments.pending > 0,
+          termMonths: l.termMonths,
+          purpose: l.purpose || "",
+          riskScore: l.riskScore,
+          riskBand: l.riskBand,
+          decisionReason: l.decisionReason,
+          anomalyFlag: l.anomalyFlag,
+          anomalyScore: l.anomalyScore,
+          anomalySeverity: l.anomalySeverity,
+          anomalyReason: l.anomalyReason,
+          status: l.status,
+          createdAt: l.createdAt,
+        };
+      }),
       anomalies,
     });
   })
@@ -133,6 +155,77 @@ router.post(
         anomalyReason: loan.anomalyReason,
         model,
       },
+    });
+  })
+);
+
+// POST /api/loans/:id/pay { amount, phone } -> { payment, outstanding }
+router.post(
+  "/:id/pay",
+  asyncHandler(async (req, res) => {
+    const id = asId(req.params.id, "loan id");
+    const loan = await prisma.loan.findUnique({
+      where: { id },
+      include: { membership: { include: { user: true } }, group: true },
+    });
+    if (!loan) throw notFound("Loan not found.");
+    const membership = await requireActiveMembership(req.auth.id, loan.groupId);
+    if (membership.id !== loan.membershipId) throw forbidden("Only the borrowing member can repay this loan.");
+    if (loan.status !== "APPROVED") throw badRequest("Only approved loans can be repaid.");
+
+    const amount = asNumber(req.body.amount, "Payment amount", { min: 1, integer: true });
+    const phone = normalizePhone(req.body.phone || loan.membership.user.contact, "M-Pesa phone number");
+
+    const reservation = await prisma.$transaction(async (tx) => {
+      const existingPending = await tx.loanPayment.findFirst({
+        where: { loanId: id, status: "PENDING" },
+        select: { id: true },
+      });
+      if (existingPending) throw badRequest("A loan payment prompt is already pending.");
+
+      const { _sum } = await tx.loanPayment.aggregate({
+        where: { loanId: id, status: "PAID" },
+        _sum: { amount: true },
+      });
+      const outstanding = Math.max(0, loan.amount - (_sum.amount || 0));
+      if (outstanding <= 0) throw badRequest("This loan has already been fully repaid.");
+      if (amount > outstanding) throw badRequest(`Payment cannot exceed the outstanding balance of KES ${outstanding}.`);
+
+      const payment = await tx.loanPayment.create({
+        data: { loanId: id, amount, phone, status: "PENDING" },
+      });
+      return { payment, outstanding };
+    }, { isolationLevel: "Serializable" });
+
+    let push;
+    try {
+      push = await stkPush({
+        phone,
+        amount,
+        accountRef: `LOAN${loan.id}`,
+        description: "Loan repayment",
+      });
+    } catch (error) {
+      await prisma.loanPayment.update({ where: { id: reservation.payment.id }, data: { status: "FAILED" } });
+      throw error;
+    }
+
+    const updated = await prisma.loanPayment.update({
+      where: { id: reservation.payment.id },
+      data: {
+        mpesaCheckoutId: push.checkoutId,
+        ...(push.simulated ? { status: "PAID" } : {}),
+      },
+    });
+
+    res.status(201).json({
+      payment: {
+        id: updated.id,
+        amount: updated.amount,
+        status: updated.status,
+        simulated: push.simulated,
+      },
+      outstanding: Math.max(0, reservation.outstanding - (push.simulated ? amount : 0)),
     });
   })
 );

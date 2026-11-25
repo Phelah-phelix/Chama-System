@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { prisma } from "../db.js";
-import { asyncHandler } from "../lib/http.js";
+import { asyncHandler, badRequest } from "../lib/http.js";
 import { asId, asNumber, normalizePhone } from "../lib/validate.js";
 import { authRequired } from "../middleware/authRequired.js";
 import { requireActiveMembership, requireMembership, getGroupOr404 } from "../lib/guards.js";
@@ -9,6 +9,12 @@ import { stkPush } from "../services/mpesa.js";
 
 const router = Router();
 router.use(authRequired);
+
+const CONTRIBUTION_CATEGORIES = {
+  CHAMA: "CHAMA",
+  SAVINGS: "SAVINGS",
+  MERRY_GO_ROUND: "MGR",
+};
 
 // Start of the current contribution cycle, used for "paid this cycle".
 function cycleStart(cycle) {
@@ -39,6 +45,7 @@ router.get(
         memberName: c.membership?.user?.name || "Member",
         amount: c.amount,
         method: c.method,
+        category: c.category,
         createdAt: c.createdAt,
         status: c.status,
         flagged: c.flagged,
@@ -55,9 +62,13 @@ router.get(
     const groupId = asId(req.query.groupId, "groupId");
     const group = await getGroupOr404(groupId);
     const membership = await requireMembership(req.auth.id, groupId);
+    const category = req.query.category ? String(req.query.category).trim().toUpperCase() : null;
+    if (category && !Object.hasOwn(CONTRIBUTION_CATEGORIES, category)) {
+      throw badRequest("Choose a valid contribution area.");
+    }
 
     const rows = await prisma.contribution.findMany({
-      where: { groupId, membershipId: membership.id },
+      where: { groupId, membershipId: membership.id, ...(category ? { category } : {}) },
       orderBy: { createdAt: "desc" },
     });
     const total = rows.filter((c) => c.status === "PAID").reduce((s, c) => s + c.amount, 0);
@@ -69,6 +80,7 @@ router.get(
         id: c.id,
         amount: c.amount,
         method: c.method,
+        category: c.category,
         createdAt: c.createdAt,
         status: c.status,
       })),
@@ -78,7 +90,7 @@ router.get(
   })
 );
 
-// POST /api/contributions  { groupId, amount, phone } -> { contribution, mpesa }
+// POST /api/contributions  { groupId, amount, phone, category } -> { contribution, mpesa }
 // Sends an M-Pesa STK push. In simulator mode (no Daraja creds) the payment is
 // marked PAID immediately; with real creds it stays PENDING until the Daraja
 // callback confirms it (see routes/mpesa.js).
@@ -90,6 +102,38 @@ router.post(
     const membership = await requireActiveMembership(req.auth.id, groupId);
     const amount = asNumber(req.body.amount, "Amount", { min: 1 });
     const phone = normalizePhone(req.body.phone);
+    const category = String(req.body.category || "CHAMA").trim().toUpperCase();
+    if (!Object.hasOwn(CONTRIBUTION_CATEGORIES, category)) throw badRequest("Choose a valid contribution area.");
+    const categoryInfo = CONTRIBUTION_CATEGORIES[category];
+    const savingsType = String(req.body.savingsType || "GENERAL").trim().toUpperCase();
+    let targetSavingsId = null;
+    if (category === "SAVINGS" && savingsType === "TARGET") {
+      targetSavingsId = asId(req.body.targetSavingsId, "targetSavingsId");
+      const target = await prisma.targetSavings.findFirst({
+        where: { id: targetSavingsId, groupId, membershipId: membership.id, status: "ACTIVE" },
+      });
+      if (!target) throw badRequest("Choose an active target savings plan you own.");
+      if (new Date(target.targetDate) <= new Date()) throw badRequest("This target savings date has passed.");
+    } else if (category === "SAVINGS" && savingsType !== "GENERAL") {
+      throw badRequest("Choose general or target savings.");
+    } else if (category !== "SAVINGS" && savingsType !== "GENERAL") {
+      throw badRequest("Savings type is only valid for savings.");
+    }
+
+    let merryGoRoundId = null;
+    if (category === "MERRY_GO_ROUND") {
+      const round = await prisma.merryGoRound.findFirst({
+        where: {
+          groupId,
+          status: "OPEN",
+          members: { some: { membershipId: membership.id } },
+        },
+        orderBy: { createdAt: "desc" },
+        select: { id: true },
+      });
+      if (!round) throw badRequest("You are not assigned to an open merry-go-round round.");
+      merryGoRoundId = round.id;
+    }
 
     // Flag statistical outliers up front (independent of payment status).
     const anomaly = await evaluate({ groupId, amount, expectedAmount: group.contributionAmount });
@@ -98,8 +142,10 @@ router.post(
     const push = await stkPush({
       phone,
       amount,
-      accountRef: group.token,
-      description: "Chama contribution",
+      accountRef: `${group.token}-${categoryInfo}`,
+      description: category === "SAVINGS" ? "Savings contribution"
+        : category === "MERRY_GO_ROUND" ? "Merry-go-round"
+          : "Chama contribution",
     });
 
     const contribution = await prisma.contribution.create({
@@ -108,6 +154,10 @@ router.post(
         membershipId: membership.id,
         amount,
         method: "MPESA",
+        category,
+        merryGoRoundId,
+        savingsType: category === "SAVINGS" ? savingsType : "GENERAL",
+        targetSavingsId,
         status: push.simulated ? "PAID" : "PENDING",
         flagged: anomaly.flagged,
         phone,
@@ -120,6 +170,7 @@ router.post(
         id: contribution.id,
         amount: contribution.amount,
         method: contribution.method,
+        category: contribution.category,
         status: contribution.status,
         flagged: contribution.flagged,
         createdAt: contribution.createdAt,
