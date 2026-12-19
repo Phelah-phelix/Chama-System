@@ -45,7 +45,7 @@ router.get(
         select: {
           amount: true,
           membershipId: true,
-          payments: { where: { status: "PAID" }, select: { amount: true } },
+          payments: { where: { status: "PAID" }, select: { amount: true, method: true } },
         },
       }),
       sumPaidFines(groupId),
@@ -199,6 +199,7 @@ router.get(
         memberName: loan.membership.user.name,
         amount: loan.amount,
         paidAmount: loan.payments.reduce((sum, payment) => sum + payment.amount, 0),
+        paymentMethods: [...new Set(loan.payments.map((payment) => payment.method))],
         outstanding: loan.status === "APPROVED"
           ? Math.max(0, loan.amount - loan.payments.reduce((sum, payment) => sum + payment.amount, 0))
           : 0,
@@ -227,6 +228,7 @@ router.get(
         id: fine.id,
         memberName: fine.membership.user.name,
         amount: fine.amount,
+        method: fine.method,
         status: fine.status,
         date: fine.createdAt,
         detail: fine.reason || "Fine",
@@ -255,15 +257,16 @@ router.get(
       id: contribution.id,
       memberName: contribution.membership.user.name,
       amount: contribution.amount,
+      method: contribution.method,
       status: contribution.status,
       date: contribution.createdAt,
       detail: area === "MERRY_GO_ROUND"
-        ? `Round ${contribution.merryGoRoundId || "—"} · Number ${contribution.merryGoRound?.members.find((member) => member.membershipId === contribution.membershipId)?.position || "—"} · ${contribution.method}`
+        ? `Round ${contribution.merryGoRoundId || "—"} · Number ${contribution.merryGoRound?.members.find((member) => member.membershipId === contribution.membershipId)?.position || "—"}`
         : area === "SAVINGS"
           ? contribution.savingsType === "TARGET"
-            ? `Target savings · ${contribution.targetSavings?.reason || "Target"} · ${contribution.method}`
-            : `General savings · ${contribution.method}`
-          : contribution.method,
+            ? `Target savings · ${contribution.targetSavings?.reason || "Target"}`
+            : "General savings"
+          : "",
       receipt: contribution.mpesaReceipt,
     }));
     const rounds = area === "MERRY_GO_ROUND"

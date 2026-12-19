@@ -49,6 +49,54 @@ export async function groupBalance(groupId) {
   return contrib + fines - loans;
 }
 
+// Loan requests in review reserve funds so concurrent applications cannot
+// collectively exceed the group's uncommitted pool.
+export async function availablePoolBalance(groupId, db = prisma, { excludePendingLoanId } = {}) {
+  const operations = [
+    () => db.contribution.aggregate({
+      _sum: { amount: true },
+      where: { groupId, status: "PAID" },
+    }),
+    () => db.fine.aggregate({
+      _sum: { amount: true },
+      where: { groupId, status: "PAID" },
+    }),
+    () => db.loan.findMany({
+      where: { groupId, status: "APPROVED" },
+      select: {
+        amount: true,
+        payments: { where: { status: "PAID" }, select: { amount: true } },
+      },
+    }),
+    () => db.loan.aggregate({
+      _sum: { amount: true },
+      where: {
+        groupId,
+        status: "PENDING",
+        ...(excludePendingLoanId ? { id: { not: excludePendingLoanId } } : {}),
+      },
+    }),
+  ];
+  const results = [];
+  if (db === prisma) {
+    results.push(...await Promise.all(operations.map((operation) => operation())));
+  } else {
+    for (const operation of operations) results.push(await operation());
+  }
+  const [contributions, fines, loans, pendingLoans] = results;
+  const outstandingLoans = loans.reduce((total, loan) => {
+    const paid = loan.payments.reduce((sum, payment) => sum + payment.amount, 0);
+    return total + Math.max(0, loan.amount - paid);
+  }, 0);
+  return Math.max(
+    0,
+    (contributions._sum.amount || 0)
+      + (fines._sum.amount || 0)
+      - outstandingLoans
+      - (pendingLoans._sum.amount || 0)
+  );
+}
+
 // Total a single membership has contributed (PAID only).
 export async function memberContributed(membershipId) {
   const r = await prisma.contribution.aggregate({

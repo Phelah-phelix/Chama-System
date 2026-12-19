@@ -53,6 +53,12 @@ model Group {
   fineDailyIncrease  Float    @default(0)
   fineGraceDays      Int      @default(0)
   fineRemindersEnabled Boolean @default(true)
+  loanTerms          String   @default("Loan requests require group leader approval, paid contributions, and repayment within the agreed term. Requests are limited to three times paid contributions and the group funds currently available. Each member may have one pending request.")
+  loanInterestRate Float @default(0)
+  loanInterestIntervalDays Int @default(30)
+  loanLateFineAmount Float @default(0)
+  loanLateFineIntervalDays Int @default(1)
+  loanGraceDays Int @default(0)
   createdAt          DateTime @default(now())
 
   leaderId      Int
@@ -86,7 +92,8 @@ model Membership {
   group Group @relation(fields: [groupId], references: [id])
 
   contributions Contribution[]
-  loans         Loan[]
+  loans         Loan[] @relation("LoanBorrower")
+  guaranteedLoans Loan[] @relation("LoanGuarantor")
   fines         Fine[]
   merryGoRounds MerryGoRoundMember[]
   targetSavings TargetSavings[]
@@ -172,8 +179,22 @@ model Loan {
   id           Int      @id @default(autoincrement())
   groupId      Int
   membershipId Int
+  guarantorMembershipId Int?
+  guarantorConsentStatus String @default("NOT_REQUIRED") // NOT_REQUIRED | PENDING | ACCEPTED | DECLINED
+  guarantorConsentedAt DateTime?
+  guarantorLiableAt DateTime?
   amount       Float
   termMonths   Int      @default(6)
+  approvedAt   DateTime?
+  dueAt        DateTime?
+  interestRate Float @default(0)
+  interestIntervalDays Int @default(30)
+  lateFineAmount Float @default(0)
+  lateFineIntervalDays Int @default(1)
+  graceDays Int @default(0)
+  accruedInterest Float @default(0)
+  accruedLateFine Float @default(0)
+  repaidAt DateTime?
   purpose      String?
   riskScore    Float    @default(0) // 0..1, higher = riskier
   riskBand     String   @default("LOW") // LOW | MEDIUM | HIGH
@@ -183,14 +204,18 @@ model Loan {
   anomalyScore   Float    @default(0)
   anomalySeverity String  @default("NONE")
   anomalyReason  String?
+  termsAcceptedAt DateTime?
+  termsAcceptedText String?
   createdAt    DateTime @default(now())
 
   group      Group      @relation(fields: [groupId], references: [id])
-  membership Membership @relation(fields: [membershipId], references: [id])
+  membership Membership @relation("LoanBorrower", fields: [membershipId], references: [id])
+  guarantorMembership Membership? @relation("LoanGuarantor", fields: [guarantorMembershipId], references: [id])
   payments   LoanPayment[]
 
   @@index([groupId])
   @@index([membershipId])
+  @@index([guarantorMembershipId])
 }
 
 // ---------------------------------------------------------------------------
@@ -242,6 +267,7 @@ model Fine {
   lastReminderAt DateTime?
   mpesaCheckoutId String?
   mpesaReceipt String?
+  method       String?
   paidAt       DateTime?
   reason       String?
   status       String   @default("UNPAID") // UNPAID | PAID | WAIVED

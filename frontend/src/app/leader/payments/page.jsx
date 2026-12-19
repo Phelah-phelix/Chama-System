@@ -14,7 +14,7 @@ export default function LeaderPaymentsPage() {
         subtitle="Pay chama contributions, savings, merry-go-round contributions, fines, and your approved loans."
       />
       {picker}
-      {loading ? <Loading /> : <PaymentsView groupId={group?.id} />}
+      {loading ? <Loading /> : <PaymentsView groupId={group?.id} isLeader={group?.role === "LEADER"} />}
     </div>
   );
 }

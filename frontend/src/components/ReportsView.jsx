@@ -1,8 +1,5 @@
 "use client";
 import { useState } from "react";
-import {
-  Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
-} from "recharts";
 import { FileBarChart, Printer, Search, Users } from "lucide-react";
 import { useAsync } from "@/components/feature";
 import { Badge, Empty, Loading, Section, Stat } from "@/components/ui";
@@ -38,13 +35,26 @@ export default function ReportsView({ groupId, initialArea = "CHAMA" }) {
   const records = report?.records || [];
   const rounds = report?.rounds || [];
   const monthly = summary?.monthly || [];
+  const monthlyValues = monthly.map((month) => ({
+    label: month.label,
+    amount: finiteAmount(month.amount),
+  }));
+  const chartWidth = 900;
+  const chartHeight = 340;
+  const chartMargin = { top: 34, right: 24, bottom: 48, left: 76 };
+  const plotWidth = chartWidth - chartMargin.left - chartMargin.right;
+  const plotHeight = chartHeight - chartMargin.top - chartMargin.bottom;
+  const chartMax = Math.max(100, ...monthlyValues.map((month) => month.amount)) * 1.15;
+  const barSlot = plotWidth / Math.max(monthlyValues.length, 1);
+  const barWidth = Math.min(72, barSlot * 0.58);
+  const monthChartId = `report-monthly-${groupId}`;
   const memberQuery = memberSearch.trim().toLowerCase();
   const memberRows = [...members]
     .sort((a, b) => (b.contributed || 0) - (a.contributed || 0))
     .filter((member) => !memberQuery || member.name.toLowerCase().includes(memberQuery));
   const recordQuery = recordSearch.trim().toLowerCase();
   const visibleRecords = records.filter((record) => !recordQuery || [
-    record.memberName, record.status, record.detail, record.receipt,
+    record.memberName, record.status, record.method, record.detail, record.receipt,
   ].some((value) => String(value || "").toLowerCase().includes(recordQuery)));
   const statusAmounts = new Map();
   for (const record of records) {
@@ -77,20 +87,91 @@ export default function ReportsView({ groupId, initialArea = "CHAMA" }) {
       </div>
 
       <Section title="Contribution trend · last six months" icon={<FileBarChart size={18} className="muted" />}>
-        {monthly.length === 0 || !monthly.some((month) => month.amount > 0) ? (
+        {monthlyValues.length === 0 || !monthlyValues.some((month) => month.amount > 0) ? (
           <Empty>No paid contribution activity in the last six months.</Empty>
         ) : (
           <>
-            <div className="chart-wrap" role="img" aria-label="Monthly paid contribution totals for the last six months">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={monthly} margin={{ top: 8, right: 12, left: 8, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e8f0f8" />
-                  <XAxis dataKey="label" tick={{ fontSize: 12, fill: "#7c93ac" }} />
-                  <YAxis tick={{ fontSize: 12, fill: "#7c93ac" }} tickFormatter={shortKsh} />
-                  <Tooltip formatter={(value) => ksh(value)} contentStyle={{ borderRadius: 12, border: "1px solid #d7e3f0" }} />
-                  <Bar dataKey="amount" name="Paid contributions" fill="#1f6fb2" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+            <div className="chart-wrap" style={{ height: "auto", minHeight: 0, overflow: "visible", padding: 8, border: "1px solid #d7e5f2", borderRadius: 14, background: "linear-gradient(180deg, #f8fbff 0%, #fff 100%)" }}>
+              <svg
+                viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+                role="img"
+                aria-label="Monthly paid contribution totals for the last six months"
+                style={{ display: "block", width: "100%", height: "auto" }}
+              >
+                <defs>
+                  <linearGradient id={monthChartId} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#0e7490" />
+                    <stop offset="100%" stopColor="#2563eb" />
+                  </linearGradient>
+                </defs>
+                {[0, 0.25, 0.5, 0.75, 1].map((fraction) => {
+                  const value = chartMax * fraction;
+                  const lineY = chartMargin.top + plotHeight * (1 - fraction);
+                  return (
+                    <g key={fraction}>
+                      <line
+                        x1={chartMargin.left}
+                        x2={chartWidth - chartMargin.right}
+                        y1={lineY}
+                        y2={lineY}
+                        stroke="#d7e4f0"
+                        strokeDasharray={fraction === 0 ? undefined : "4 5"}
+                      />
+                      <text
+                        x={chartMargin.left - 10}
+                        y={lineY + 4}
+                        textAnchor="end"
+                        fill="#334e68"
+                        fontSize="12"
+                        fontWeight="600"
+                      >
+                        {shortKsh(value)}
+                      </text>
+                    </g>
+                  );
+                })}
+                {monthlyValues.map((month, index) => {
+                  const barHeight = (month.amount / chartMax) * plotHeight;
+                  const barX = chartMargin.left + barSlot * index + (barSlot - barWidth) / 2;
+                  const barY = chartMargin.top + plotHeight - barHeight;
+                  return (
+                    <g key={`${month.label}-${index}`}>
+                      <rect
+                        x={barX}
+                        y={barY}
+                        width={barWidth}
+                        height={Math.max(barHeight, month.amount > 0 ? 2 : 0)}
+                        rx="7"
+                        fill={`url(#${monthChartId})`}
+                      >
+                        <title>{`${month.label}: ${ksh(month.amount)} paid contributions`}</title>
+                      </rect>
+                      {month.amount > 0 && (
+                        <text
+                          x={barX + barWidth / 2}
+                          y={Math.max(chartMargin.top + 14, barY - 8)}
+                          textAnchor="middle"
+                          fill="#164e63"
+                          fontSize="11"
+                          fontWeight="700"
+                        >
+                          {shortKsh(month.amount)}
+                        </text>
+                      )}
+                      <text
+                        x={barX + barWidth / 2}
+                        y={chartHeight - 16}
+                        textAnchor="middle"
+                        fill="#334e68"
+                        fontSize="12"
+                        fontWeight="600"
+                      >
+                        {month.label}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
             </div>
             <p className="tiny">These monthly figures include paid chama, savings, and merry-go-round contributions.</p>
           </>
@@ -216,6 +297,8 @@ export default function ReportsView({ groupId, initialArea = "CHAMA" }) {
                 <th>Member</th>
                 <th>{area === "LOANS" ? "Loan amount" : "Amount"}</th>
                 {area === "LOANS" && <><th>Repaid</th><th>Balance</th></>}
+                {["CHAMA", "SAVINGS", "MERRY_GO_ROUND", "FINES"].includes(area) && <th>Payment method</th>}
+                {area === "LOANS" && <th>Repayment method</th>}
                 <th>Date</th><th>Status</th><th>Details</th>
               </tr>
             </thead>
@@ -229,6 +312,12 @@ export default function ReportsView({ groupId, initialArea = "CHAMA" }) {
                       <td className="mono">{ksh(record.paidAmount)}</td>
                       <td className="mono">{ksh(record.outstanding)}</td>
                     </>
+                  )}
+                  {["CHAMA", "SAVINGS", "MERRY_GO_ROUND", "FINES"].includes(area) && (
+                    <td>{paymentMethodLabel(record.method)}</td>
+                  )}
+                  {area === "LOANS" && (
+                    <td>{(record.paymentMethods || []).map(paymentMethodLabel).join(", ") || "—"}</td>
                   )}
                   <td>{fmt(record.date)}</td>
                   <td>
@@ -268,6 +357,11 @@ function shareOfGroup(amount, total) {
   return total > 0 ? Math.round((Number(amount || 0) / total) * 100) : 0;
 }
 
+function finiteAmount(value) {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? Math.max(0, amount) : 0;
+}
+
 function shortKsh(value) {
   return Math.abs(value) >= 1000 ? `${Number((value / 1000).toFixed(1))}k` : Number(value).toLocaleString("en-KE");
 }
@@ -277,6 +371,10 @@ function accountingKsh(value) {
   return amount < 0
     ? `(KES ${Math.abs(amount).toLocaleString("en-KE", { maximumFractionDigits: 0 })})`
     : ksh(amount);
+}
+
+function paymentMethodLabel(method) {
+  return ({ MPESA: "M-Pesa", CASH: "Cash", BANK: "Bank" })[method] || method || "—";
 }
 
 const fmt = (date) => date ? new Date(date).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" }) : "—";

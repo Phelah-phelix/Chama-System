@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import { config, integrationStatus } from "./config.js";
 import { startFineReminderJob } from "./services/fines.js";
+import { startLoanAccrualJob } from "./services/loanAccrual.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
 // Route modules
@@ -71,6 +72,7 @@ app.use(errorHandler);
 
 app.listen(config.port, () => {
   startFineReminderJob();
+  startLoanAccrualJob();
   const s = integrationStatus();
   /* eslint-disable no-console */
   console.log("\n  🌿  PAMOJA NETWORK API");

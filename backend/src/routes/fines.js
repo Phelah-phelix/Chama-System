@@ -14,6 +14,7 @@ router.use(authRequired);
 function serializeFine(fine) {
   return {
     id: fine.id,
+    membershipId: fine.membershipId,
     memberName: fine.membership?.user?.name || "Member",
     amount: fine.amount,
     baseAmount: fine.baseAmount,
@@ -26,6 +27,7 @@ function serializeFine(fine) {
     createdAt: fine.createdAt,
     paidAt: fine.paidAt,
     mpesaReceipt: fine.mpesaReceipt,
+    method: fine.method,
     status: fine.status,
   };
 }
@@ -212,7 +214,7 @@ router.post(
       where: { id },
       data: {
         mpesaCheckoutId: push.checkoutId,
-        ...(push.simulated ? { status: "PAID", paidAt: new Date() } : {}),
+        ...(push.simulated ? { status: "PAID", method: "MPESA", paidAt: new Date() } : {}),
       },
     });
 
@@ -227,6 +229,48 @@ router.post(
     res.json({
       fine: { id: updated.id, amount: updated.amount, status: updated.status, paymentPending: !push.simulated },
       mpesa: { simulated: push.simulated, checkoutId: push.checkoutId },
+    });
+  })
+);
+
+// POST /api/fines/:id/pay/cash — leader records cash already received.
+router.post(
+  "/:id/pay/cash",
+  asyncHandler(async (req, res) => {
+    const id = asId(req.params.id, "fine id");
+    const fine = await prisma.fine.findUnique({ where: { id } });
+    if (!fine) throw notFound("Fine not found.");
+    await requireGroupLeader(req.auth.id, fine.groupId);
+    if (req.body.cashReceived !== true) {
+      throw badRequest("Confirm that you have received the cash from the member.");
+    }
+
+    const current = await refreshFineAmount(fine);
+    const amount = asNumber(req.body.amount, "Payment amount", { min: 1, integer: true });
+    if (amount !== Math.ceil(current.amount)) {
+      throw badRequest(`Record the full fine amount of KES ${Math.ceil(current.amount)}.`);
+    }
+    const updated = await prisma.$transaction(async (tx) => {
+      const currentFine = await tx.fine.findUnique({ where: { id } });
+      if (!currentFine || currentFine.status !== "UNPAID") {
+        throw badRequest("This fine is no longer payable.");
+      }
+      if (currentFine.mpesaCheckoutId) {
+        throw badRequest("An M-Pesa payment is pending for this fine. Wait for its result before recording cash.");
+      }
+      return tx.fine.update({
+        where: { id },
+        data: {
+          amount: current.amount,
+          status: "PAID",
+          method: "CASH",
+          paidAt: new Date(),
+        },
+      });
+    }, { isolationLevel: "Serializable" });
+
+    res.status(201).json({
+      fine: { id: updated.id, amount: updated.amount, method: updated.method, status: updated.status },
     });
   })
 );

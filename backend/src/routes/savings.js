@@ -3,7 +3,7 @@ import { prisma } from "../db.js";
 import { asyncHandler, badRequest } from "../lib/http.js";
 import { asId, asNumber, asString } from "../lib/validate.js";
 import { authRequired } from "../middleware/authRequired.js";
-import { requireActiveMembership, getGroupOr404 } from "../lib/guards.js";
+import { requireActiveMembership, requireGroupLeader, getGroupOr404 } from "../lib/guards.js";
 
 const router = Router();
 router.use(authRequired);
@@ -67,6 +67,27 @@ router.get("/", asyncHandler(async (req, res) => {
   res.json(await getSavingsSummary(groupId, membership.id));
 }));
 
+router.get("/targets", asyncHandler(async (req, res) => {
+  const groupId = asId(req.query.groupId, "groupId");
+  await getGroupOr404(groupId);
+  await requireGroupLeader(req.auth.id, groupId);
+  const targets = await prisma.targetSavings.findMany({
+    where: { groupId, status: "ACTIVE", targetDate: { gt: new Date() } },
+    include: { membership: { include: { user: { select: { name: true } } } } },
+    orderBy: { targetDate: "asc" },
+  });
+  res.json({
+    targets: targets.map((target) => ({
+      id: target.id,
+      membershipId: target.membershipId,
+      memberName: target.membership.user.name,
+      reason: target.reason,
+      targetAmount: target.targetAmount,
+      targetDate: target.targetDate,
+    })),
+  });
+}));
+
 router.post("/targets", asyncHandler(async (req, res) => {
   const groupId = asId(req.body.groupId, "groupId");
   await getGroupOr404(groupId);
@@ -80,6 +101,29 @@ router.post("/targets", asyncHandler(async (req, res) => {
 
   const target = await prisma.targetSavings.create({
     data: { groupId, membershipId: membership.id, reason, targetAmount, targetDate },
+  });
+  res.status(201).json({ target });
+}));
+
+router.post("/targets/member", asyncHandler(async (req, res) => {
+  const groupId = asId(req.body.groupId, "groupId");
+  await getGroupOr404(groupId);
+  await requireGroupLeader(req.auth.id, groupId);
+  const membershipId = asId(req.body.membershipId, "membershipId");
+  const membership = await prisma.membership.findFirst({
+    where: { id: membershipId, groupId, status: "ACTIVE" },
+    select: { id: true },
+  });
+  if (!membership) throw badRequest("Choose an active member of this group.");
+
+  const reason = asString(req.body.reason, "Target reason", { max: 200 });
+  const targetAmount = asNumber(req.body.targetAmount, "Target amount", { min: 1 });
+  const targetDate = new Date(String(req.body.targetDate || ""));
+  if (Number.isNaN(targetDate.getTime()) || targetDate <= new Date()) {
+    throw badRequest("Target date must be a valid future date.");
+  }
+  const target = await prisma.targetSavings.create({
+    data: { groupId, membershipId, reason, targetAmount, targetDate },
   });
   res.status(201).json({ target });
 }));

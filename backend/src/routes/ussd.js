@@ -5,10 +5,12 @@ import {
   groupBalance,
   memberContributed,
   monthlyContributionSeries,
+  availablePoolBalance,
 } from "../lib/finance.js";
 import { ksh } from "../lib/format.js";
 import { normalizePhone } from "../lib/validate.js";
 import { refreshFineAmount } from "../services/fines.js";
+import { loanOutstanding, refreshLoanAccruals } from "../services/loanAccrual.js";
 import { evaluate } from "../services/anomaly.js";
 import { forecastContributions, scoreLoan, detectLoanAnomaly } from "../services/ml.js";
 import { notify } from "../services/sms.js";
@@ -272,7 +274,7 @@ async function payFine(fine, phone) {
     where: { id: current.id },
     data: {
       mpesaCheckoutId: push.checkoutId,
-      ...(push.simulated ? { status: "PAID", paidAt: new Date() } : {}),
+      ...(push.simulated ? { status: "PAID", method: "MPESA", paidAt: new Date() } : {}),
     },
   });
   return push;
@@ -280,14 +282,16 @@ async function payFine(fine, phone) {
 
 async function payLoan(loan, phone, amount) {
   if (loan.status !== "APPROVED") throw new Error("Only approved loans can be repaid.");
+  await refreshLoanAccruals(loan.groupId);
   const reservation = await prisma.$transaction(async (tx) => {
     const pending = await tx.loanPayment.findFirst({ where: { loanId: loan.id, status: "PENDING" } });
     if (pending) throw new Error("A loan payment prompt is already pending.");
+    const currentLoan = await tx.loan.findUnique({ where: { id: loan.id } });
     const paid = await tx.loanPayment.aggregate({
       where: { loanId: loan.id, status: "PAID" },
       _sum: { amount: true },
     });
-    const outstanding = Math.max(0, loan.amount - (paid._sum.amount || 0));
+    const outstanding = loanOutstanding(currentLoan, [{ status: "PAID", amount: paid._sum.amount || 0 }]);
     if (amount > outstanding) throw new Error(`Amount exceeds the outstanding balance of ${ksh(outstanding)}.`);
     const payment = await tx.loanPayment.create({
       data: { loanId: loan.id, amount, phone, status: "PENDING" },
@@ -317,6 +321,7 @@ async function payLoan(loan, phone, amount) {
       ...(push.simulated ? { status: "PAID" } : {}),
     },
   });
+  if (push.simulated) await refreshLoanAccruals(loan.groupId);
   return { push, outstanding: reservation.outstanding };
 }
 
@@ -511,19 +516,19 @@ async function handleMyChama(res, parts, memberships, user) {
     return res.send(pagedResponse("MERRY-GO-ROUND", lines, parts.slice(3).filter((part) => part === "9").length));
   }
   if (area === "5") {
+    await refreshLoanAccruals(membership.groupId);
     const [fines, loans] = await Promise.all([
       prisma.fine.findMany({ where: { groupId: membership.groupId, membershipId: membership.id, status: "UNPAID" }, orderBy: { createdAt: "desc" } }),
       prisma.loan.findMany({
         where: { groupId: membership.groupId, membershipId: membership.id, status: "APPROVED" },
-        include: { payments: { where: { status: "PAID" }, select: { amount: true } } },
+        include: { payments: { where: { status: "PAID" }, select: { amount: true, status: true } } },
         orderBy: { createdAt: "desc" },
       }),
     ]);
     const accruedFines = await Promise.all(fines.map(refreshFineAmount));
     const fineTotal = accruedFines.reduce((sum, fine) => sum + fine.amount, 0);
     const loanLines = loans.map((loan) => {
-      const paid = loan.payments.reduce((sum, payment) => sum + payment.amount, 0);
-      return `Loan #${loan.id}: ${ksh(Math.max(0, loan.amount - paid))} owing`;
+      return `Loan #${loan.id}: ${ksh(loanOutstanding(loan, loan.payments))} owing`;
     });
     return res.send(end("DEBT", [
       `Unpaid fines: ${ksh(fineTotal)}`,
@@ -630,15 +635,15 @@ async function handlePayment(res, parts, memberships, phoneNumber, user) {
   }
 
   if (selection === "6") {
+    await refreshLoanAccruals(membership.groupId);
     const loans = await prisma.loan.findMany({
       where: { groupId: membership.groupId, membershipId: membership.id, status: "APPROVED" },
       include: { payments: { where: { status: { in: ["PAID", "PENDING"] } }, select: { amount: true, status: true } } },
       orderBy: { createdAt: "desc" },
     });
     const payable = loans.map((loan) => {
-      const paid = loan.payments.filter((payment) => payment.status === "PAID").reduce((sum, payment) => sum + payment.amount, 0);
       const pending = loan.payments.some((payment) => payment.status === "PENDING");
-      return { ...loan, outstanding: Math.max(0, loan.amount - paid), pending };
+      return { ...loan, outstanding: loanOutstanding(loan, loan.payments.filter((payment) => payment.status === "PAID")), pending };
     }).filter((loan) => loan.outstanding > 0);
     if (!payable.length) return res.send(end("LOAN REPAYMENT", ["No approved loan balance to repay."]));
     if (parts.length === 3) return res.send(menu("SELECT LOAN", payable.slice(0, 8).map((loan, index) => `${index + 1}. #${loan.id} ${ksh(loan.outstanding)}${loan.pending ? " (prompt pending)" : ""}`), ["0. Back"]));
@@ -774,77 +779,31 @@ async function handleLoans(res, parts, memberships, user, phoneNumber) {
     return res.send(menu(`LOANS — ${membership.group.name}`, options, ["0. Back"]));
   }
   if (parts[2] === "1") {
+    await refreshLoanAccruals(membership.groupId);
     const loans = await prisma.loan.findMany({
       where: { membershipId: membership.id },
-      include: { payments: { where: { status: "PAID" }, select: { amount: true } } },
+      include: { payments: { where: { status: "PAID" }, select: { amount: true, status: true } } },
       orderBy: { createdAt: "desc" },
       take: 5,
     });
     return res.send(end("MY LOANS", loans.length
       ? loans.flatMap((loan) => {
-        const paid = loan.payments.reduce((sum, payment) => sum + payment.amount, 0);
-        return [`#${loan.id} ${ksh(loan.amount)} · ${loan.status}`, ...(loan.status === "APPROVED" ? [`Outstanding: ${ksh(Math.max(0, loan.amount - paid))}`] : [])];
+        return [`#${loan.id} ${ksh(loan.amount)} · ${loan.status}`, ...(loan.status === "APPROVED" ? [`Outstanding: ${ksh(loanOutstanding(loan, loan.payments))}`] : [])];
       })
       : ["No loan requests yet."]));
   }
   if (parts[2] === "2") {
-    if (parts.length === 3) return res.send(menu("LOAN APPLICATION", ["Enter requested amount in KES."], ["0. Back"]));
-    const amount = amountInput(parts[3]);
-    if (!amount) return res.send("END Enter a valid whole loan amount.");
-    if (parts.length === 4) return res.send(menu("LOAN TERM", ["Enter repayment term in months (1-60)."], ["0. Back"]));
-    const termMonths = Number(parts[4]);
-    if (!Number.isInteger(termMonths) || termMonths < 1 || termMonths > 60) return res.send("END Loan term must be 1-60 months.");
-    if (parts.length === 5) return res.send(menu("LOAN PURPOSE", ["Enter a short purpose (up to 150 characters)."], ["0. Back"]));
-    const purpose = parts.slice(5).join(" ").trim();
-    if (!purpose || purpose.length > 150) return res.send("END Enter a purpose of 1-150 characters.");
-    const [contributed, poolBalance, pendingLoan] = await Promise.all([
-      memberContributed(membership.id),
-      groupBalance(membership.groupId),
-      prisma.loan.findFirst({ where: { membershipId: membership.id, status: "PENDING" } }),
-    ]);
-    const issues = [];
-    if (contributed <= 0) issues.push("Make a paid contribution before applying.");
-    if (amount > contributed * 3) issues.push("The request cannot exceed 3x your paid contributions.");
-    if (amount > Math.max(0, poolBalance)) issues.push("The request exceeds the group pool balance.");
-    if (pendingLoan) issues.push("You already have a pending request.");
-    if (issues.length) return res.send(end("LOAN NOT SUBMITTED", issues));
-    const [scored, anomaly] = await Promise.all([
-      scoreLoan({ amount, termMonths, monthlyIncome: user.monthlyIncome || 0, contributed, poolBalance }),
-      detectLoanAnomaly({ amount, termMonths, monthlyIncome: user.monthlyIncome || 0, contributed, poolBalance }),
-    ]);
-    const autoReject = scored.score >= 0.67;
-    const loan = await prisma.loan.create({
-      data: {
-        groupId: membership.groupId,
-        membershipId: membership.id,
-        amount,
-        termMonths,
-        purpose,
-        riskScore: scored.score,
-        riskBand: scored.band,
-        status: autoReject ? "REJECTED" : "PENDING",
-        decisionReason: autoReject ? `Automatically rejected due to predicted default risk (${Math.round(scored.score * 100)}%).` : null,
-        anomalyFlag: Boolean(anomaly?.alert),
-        anomalyScore: anomaly?.score || 0,
-        anomalySeverity: anomaly?.severity || "NONE",
-        anomalyReason: anomaly?.reason || null,
-      },
-    });
-    return res.send(end("LOAN REQUEST", [
-      `Request #${loan.id}: ${ksh(amount)} for ${termMonths} month(s)`,
-      `Risk band: ${loan.riskBand}`,
-      `Status: ${loan.status}`,
-    ]));
+    return res.send(end("USE PAMOJA APP", ["Loan applications require choosing a guarantor and recording their consent. Apply from the Pamoja app."]));
   }
   if (parts[2] === "3") {
+    await refreshLoanAccruals(membership.groupId);
     const loans = await prisma.loan.findMany({
       where: { membershipId: membership.id, status: "APPROVED" },
       include: { payments: { where: { status: { in: ["PAID", "PENDING"] } }, select: { amount: true, status: true } } },
       orderBy: { createdAt: "desc" },
     });
     const payable = loans.map((loan) => {
-      const paid = loan.payments.filter((payment) => payment.status === "PAID").reduce((sum, payment) => sum + payment.amount, 0);
-      return { ...loan, outstanding: Math.max(0, loan.amount - paid), pending: loan.payments.some((payment) => payment.status === "PENDING") };
+      return { ...loan, outstanding: loanOutstanding(loan, loan.payments.filter((payment) => payment.status === "PAID")), pending: loan.payments.some((payment) => payment.status === "PENDING") };
     }).filter((loan) => loan.outstanding > 0);
     if (!payable.length) return res.send(end("LOAN REPAYMENT", ["No approved loan balance to repay."]));
     if (parts.length === 3) return res.send(menu("SELECT LOAN", payable.slice(0, 8).map((loan, index) => `${index + 1}. #${loan.id} ${ksh(loan.outstanding)}${loan.pending ? " (pending)" : ""}`), ["0. Back"]));
@@ -872,8 +831,26 @@ async function handleLoans(res, parts, memberships, user, phoneNumber) {
     const loan = pending[Number(parts[3]) - 1];
     if (!loan) return res.send("END Invalid loan selection.");
     if (parts.length === 4) return res.send(menu(`LOAN #${loan.id}`, [`${loan.membership.user.name} requests ${ksh(loan.amount)}`, `Risk: ${loan.riskBand} (${Math.round(loan.riskScore * 100)}%)`, "1. Approve", "2. Decline"], ["0. Back"]));
-    if (parts[4] === "1") await prisma.loan.update({ where: { id: loan.id }, data: { status: "APPROVED" } });
-    else if (parts[4] === "2") await prisma.loan.update({ where: { id: loan.id }, data: { status: "REJECTED" } });
+    if (parts[4] === "1") {
+      if (!loan.guarantorMembershipId || loan.guarantorConsentStatus !== "ACCEPTED") {
+        return res.send(end("LOAN NOT APPROVED", ["The selected guarantor must consent before leader approval."]));
+      }
+      if (!loan.termsAcceptedAt || loan.termsAcceptedText !== membership.group.loanTerms) {
+        return res.send(end("LOAN NOT APPROVED", ["Member must accept current group terms by submitting a new request in the Pamoja app."]));
+      }
+      await prisma.$transaction(async (tx) => {
+        const available = await availablePoolBalance(membership.groupId, tx, { excludePendingLoanId: loan.id });
+        if (loan.amount > available) {
+          throw new Error(`Cannot approve: only ${ksh(available)} remains in the group pool.`);
+        }
+        const approvedAt = new Date();
+        const dueAt = new Date(approvedAt);
+        const originalDay = dueAt.getDate();
+        dueAt.setMonth(dueAt.getMonth() + loan.termMonths);
+        if (dueAt.getDate() < originalDay) dueAt.setDate(0);
+        await tx.loan.update({ where: { id: loan.id }, data: { status: "APPROVED", approvedAt, dueAt } });
+      }, { isolationLevel: "Serializable" });
+    } else if (parts[4] === "2") await prisma.loan.update({ where: { id: loan.id }, data: { status: "REJECTED" } });
     else return res.send("END Choose approve or decline.");
     if (loan.membership.user.contact) await notify(loan.membership.user.contact, `PAMOJA: Your loan request of ${ksh(loan.amount)} from ${membership.group.name} was ${parts[4] === "1" ? "approved" : "declined"}.`);
     return res.send(end("LOAN DECISION RECORDED", [`Request #${loan.id} ${parts[4] === "1" ? "approved" : "declined"}.`]));
@@ -885,12 +862,13 @@ async function handleReports(res, parts, memberships) {
   if (parts.length === 1) return res.send(groupChoices(memberships, "8", "REPORTS — SELECT GROUP"));
   const membership = groupNumber(parts[1], memberships);
   if (!membership) return res.send("END Invalid group selection.");
+  await refreshLoanAccruals(membership.groupId);
   const [contributions, balance, loans, fines, members, monthly] = await Promise.all([
     prisma.contribution.aggregate({ where: { groupId: membership.groupId, status: "PAID" }, _sum: { amount: true } }),
     groupBalance(membership.groupId),
     prisma.loan.findMany({
       where: { groupId: membership.groupId, status: "APPROVED" },
-      include: { payments: { where: { status: "PAID" }, select: { amount: true } } },
+      include: { payments: { where: { status: "PAID" }, select: { amount: true, status: true } } },
     }),
     prisma.fine.aggregate({ where: { groupId: membership.groupId, status: "PAID" }, _sum: { amount: true } }),
     prisma.membership.findMany({
@@ -902,9 +880,8 @@ async function handleReports(res, parts, memberships) {
     monthlyContributionSeries({ groupId: membership.groupId, months: 3 }),
   ]);
   const approved = loans.reduce((totals, loan) => {
-    const paid = loan.payments.reduce((sum, payment) => sum + payment.amount, 0);
     totals.disbursed += loan.amount;
-    totals.outstanding += Math.max(0, loan.amount - paid);
+    totals.outstanding += loanOutstanding(loan, loan.payments);
     return totals;
   }, { disbursed: 0, outstanding: 0 });
   const memberTotals = await Promise.all(members.map(async (member) => (

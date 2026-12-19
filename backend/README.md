@@ -188,12 +188,17 @@ All routes are mounted under `/api`. Protected routes need
 
 **Contributions & loans**
 - `GET /api/contributions` · `GET /api/contributions/mine` · `POST /api/contributions`
+- `POST /api/contributions/cash` — group leader records cash already received from an active member; the paid contribution is reported with method `CASH`.
+- `GET /api/savings/targets` · `POST /api/savings/targets/member` — group leaders list active targets or create one for an active member.
+- `PUT /api/groups/:id/loan-terms` — update the group's borrower terms and conditions.
 - `GET /api/loans` · `POST /api/loans` · `POST /api/loans/:id/approve` · `POST /api/loans/:id/reject`
+- `POST /api/loans/:id/pay/cash` — group leader records a cash repayment already received for an approved member loan.
 
 **Group life**
 - `GET|POST /api/events`
 - `GET|POST /api/announcements` · `PUT /api/announcements/:id`
 - `GET|POST /api/fines` · `POST /api/fines/:id/waive`
+- `POST /api/fines/:id/pay/cash` — group leader records cash already received for an unpaid fine.
 - `GET|POST /api/emergency`
 
 **Insights**

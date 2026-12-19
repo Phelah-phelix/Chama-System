@@ -10,6 +10,7 @@ const router = Router();
 router.use(authRequired);
 
 const CYCLES = ["WEEKLY", "BIWEEKLY", "MONTHLY"];
+const DEFAULT_LOAN_TERMS = "Loan requests require group leader approval, paid contributions, and repayment within the agreed term. Requests are limited to three times paid contributions and the group funds currently available. Each member may have one pending request.";
 
 // Generate a short, unguessable, unambiguous join token (no 0/O/1/I/L).
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -44,6 +45,7 @@ async function serializeGroupForUser(group, membership) {
     fineDailyIncrease: group.fineDailyIncrease,
     fineGraceDays: group.fineGraceDays,
     fineRemindersEnabled: group.fineRemindersEnabled,
+    loanTerms: group.loanTerms,
     memberCount,
     pendingCount,
     membershipStatus: membership.status, // ACTIVE | PENDING
@@ -88,6 +90,9 @@ router.post(
         fineDailyIncrease,
         fineGraceDays,
         fineRemindersEnabled,
+        loanTerms: req.body.loanTerms === undefined
+          ? DEFAULT_LOAN_TERMS
+          : asString(req.body.loanTerms, "Loan terms", { max: 2000 }),
         token,
         leaderId: req.auth.id,
         memberships: {
@@ -99,6 +104,37 @@ router.post(
 
     const membership = group.memberships[0];
     res.status(201).json({ group: await serializeGroupForUser(group, membership) });
+  })
+);
+
+// PUT /api/groups/:id/loan-terms — update the group's borrower terms.
+router.put(
+  "/:id/loan-terms",
+  asyncHandler(async (req, res) => {
+    const groupId = asId(req.params.id, "group id");
+    const currentGroup = await getGroupOr404(groupId);
+    await requireGroupLeader(req.auth.id, groupId);
+    const data = {
+      loanTerms: req.body.loanTerms === undefined
+        ? currentGroup.loanTerms
+        : asString(req.body.loanTerms, "Loan terms", { max: 2000 }),
+      loanInterestRate: asNumber(req.body.loanInterestRate ?? currentGroup.loanInterestRate, "Interest rate", { min: 0, max: 100 }),
+      loanInterestIntervalDays: asNumber(req.body.loanInterestIntervalDays ?? currentGroup.loanInterestIntervalDays, "Interest interval", { min: 1, max: 365, integer: true }),
+      loanLateFineAmount: asNumber(req.body.loanLateFineAmount ?? currentGroup.loanLateFineAmount, "Late fine", { min: 0, max: 100000 }),
+      loanLateFineIntervalDays: asNumber(req.body.loanLateFineIntervalDays ?? currentGroup.loanLateFineIntervalDays, "Late fine interval", { min: 1, max: 365, integer: true }),
+      loanGraceDays: asNumber(req.body.loanGraceDays ?? currentGroup.loanGraceDays, "Loan grace period", { min: 0, max: 365, integer: true }),
+    };
+    const group = await prisma.group.update({ where: { id: groupId }, data });
+    res.json({
+      loanTerms: group.loanTerms,
+      loanPolicy: {
+        interestRate: group.loanInterestRate,
+        interestIntervalDays: group.loanInterestIntervalDays,
+        lateFineAmount: group.loanLateFineAmount,
+        lateFineIntervalDays: group.loanLateFineIntervalDays,
+        graceDays: group.loanGraceDays,
+      },
+    });
   })
 );
 
@@ -144,6 +180,7 @@ router.get(
         fineDailyIncrease: group.fineDailyIncrease,
         fineGraceDays: group.fineGraceDays,
         fineRemindersEnabled: group.fineRemindersEnabled,
+        loanTerms: group.loanTerms,
         memberCount,
         balance,
         members,
@@ -173,6 +210,7 @@ router.get(
       contact: m.user.contact || "",
       status: "ACTIVE",
       role: m.role,
+      isMe: m.userId === req.auth.id,
       contributed: contributed.get(m.id) || 0,
     }));
     res.json({ members });

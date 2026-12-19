@@ -93,7 +93,7 @@ export default function CreateGroupPage() {
 
         <Section title="How the token works" icon={<KeyRound size={18} className="muted" />} style={{ background: "linear-gradient(160deg,#fff, var(--mist))" }}>
           <ol className="stack" style={{ "--s": "14px", paddingLeft: 18, color: "var(--ink-2)", fontSize: 14.5 }}>
-            <li>Create your group — Pamoja generates a unique 6-character join token.</li>
+            <li>Create your group - Pamoja generates a unique 6-character join token.</li>
             <li>Share the token with members (in person, SMS or WhatsApp).</li>
             <li>Members enter it on their dashboard to request to join.</li>
             <li>You approve or reject each request under <b>View Group</b>.</li>

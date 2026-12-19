@@ -6,6 +6,7 @@ import { authRequired } from "../middleware/authRequired.js";
 import { requireMembership, getGroupOr404 } from "../lib/guards.js";
 import { groupBalance, memberContributed } from "../lib/finance.js";
 import { listAnomalies } from "../services/anomaly.js";
+import { loanOutstanding, refreshLoanAccruals } from "../services/loanAccrual.js";
 
 const router = Router();
 router.use(authRequired);
@@ -34,6 +35,7 @@ router.get(
       });
     }
 
+    await Promise.all(groupIds.map((id) => refreshLoanAccruals(id)));
     const [contribAgg, members, pendingMembers, approvedLoans, pendingLoans, anomalyLists] =
       await Promise.all([
         prisma.contribution.aggregate({
@@ -46,7 +48,9 @@ router.get(
           where: { groupId: { in: groupIds }, status: "APPROVED" },
           select: {
             amount: true,
-            payments: { where: { status: "PAID" }, select: { amount: true } },
+            accruedInterest: true,
+            accruedLateFine: true,
+            payments: { where: { status: "PAID" }, select: { amount: true, status: true } },
           },
         }),
         prisma.loan.count({ where: { groupId: { in: groupIds }, status: "PENDING" } }),
@@ -54,10 +58,7 @@ router.get(
       ]);
 
     const anomalies = anomalyLists.reduce((sum, list) => sum + list.length, 0);
-    const activeLoans = approvedLoans.reduce((sum, loan) => {
-      const repaid = loan.payments.reduce((paid, payment) => paid + payment.amount, 0);
-      return sum + Math.max(0, loan.amount - repaid);
-    }, 0);
+    const activeLoans = approvedLoans.reduce((sum, loan) => sum + loanOutstanding(loan, loan.payments), 0);
 
     res.json({
       summary: {
@@ -80,6 +81,7 @@ router.get(
     const groupId = asId(req.query.groupId, "groupId");
     await getGroupOr404(groupId);
     const membership = await requireMembership(req.auth.id, groupId);
+    await refreshLoanAccruals(groupId);
 
     const [myContributions, myCount, groupPool, members, myApproved, latestLoan, nextEvent] =
       await Promise.all([
@@ -92,7 +94,9 @@ router.get(
           select: {
             id: true,
             amount: true,
-            payments: { where: { status: "PAID" }, select: { amount: true } },
+            accruedInterest: true,
+            accruedLateFine: true,
+            payments: { where: { status: "PAID" }, select: { amount: true, status: true } },
           },
         }),
         prisma.loan.findFirst({
@@ -110,8 +114,7 @@ router.get(
     if (latestLoan) {
       if (latestLoan.status === "APPROVED") {
         const approvedBalance = myApproved.find((loan) => loan.id === latestLoan.id);
-        const repaid = approvedBalance?.payments.reduce((sum, payment) => sum + payment.amount, 0) || 0;
-        loanStatus = latestLoan.amount - repaid > 0 ? "active" : "repaid";
+        loanStatus = approvedBalance && loanOutstanding(approvedBalance, approvedBalance.payments) > 0 ? "active" : "repaid";
       } else {
         loanStatus = latestLoan.status.toLowerCase();
       }
@@ -123,7 +126,7 @@ router.get(
         myCount, // count of PAID contributions
         groupPool, // KES (net pot balance)
         members, // count of ACTIVE members
-        myActiveLoan: myApproved.reduce((sum, loan) => sum + Math.max(0, loan.amount - loan.payments.reduce((paid, payment) => paid + payment.amount, 0)), 0), // KES
+        myActiveLoan: myApproved.reduce((sum, loan) => sum + loanOutstanding(loan, loan.payments), 0), // KES
         loanStatus, // string
         nextEvent: nextEvent ? nextEvent.date : null, // date | null
         nextVenue: nextEvent?.venue || "", // string

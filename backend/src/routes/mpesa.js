@@ -2,6 +2,7 @@ import { Router } from "express";
 import { prisma } from "../db.js";
 import { parseCallback } from "../services/mpesa.js";
 import { notify } from "../services/sms.js";
+import { refreshLoanAccruals } from "../services/loanAccrual.js";
 
 const router = Router();
 
@@ -57,6 +58,7 @@ router.post("/callback", async (req, res) => {
                 status: "PAID",
                 amount: result.amount ? Number(result.amount) : fine.amount,
                 mpesaReceipt: result.receipt || undefined,
+                method: "MPESA",
                 paidAt: new Date(),
               },
             });
@@ -84,6 +86,7 @@ router.post("/callback", async (req, res) => {
                   mpesaReceipt: result.receipt || undefined,
                 },
               });
+              await refreshLoanAccruals(loanPayment.loan.groupId);
               const contact = loanPayment.loan.membership.user.contact;
               if (contact) {
                 notify(
