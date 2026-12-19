@@ -32,7 +32,7 @@ export async function api(path, { method = "GET", body, auth = true, headers = {
   try {
     res = await fetch(`/api${path}`, opts);
   } catch {
-    throw new Error("Cannot reach the server. Is the backend running on port 4000?");
+    throw new Error("Cannot reach the server. Check your connection and API URL.");
   }
 
   const isJson = res.headers.get("content-type")?.includes("application/json");
